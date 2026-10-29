@@ -258,6 +258,8 @@ Android 录音 ──分片上传──▶ FastAPI 控制面（SQLite + 文件�
 - 长转写 map-reduce 摘要：9813 字逐字稿切 3 段，`qwen3.5:4b`（num_gpu=8）196 秒产出 2219 字课程笔记。
 - 云端全链路：`run --once --force` 处理 24.8 分钟课程录音，04:29 开始、04:34 上传成功（`note_4850d9db…`），服务器队列 7→6、笔记 5→6。
 - 测试：`pytest server/tests tests -q` → **58 passed**（新增 `tests/test_models.py` 7 项、`tests/test_requeue.py` 5 项、`tests/test_summarizer.py` 4 项）。
+- 计划任务：`MeetingNotesCloudAgent`、`MeetingNotesNotifyListener`、`OllamaKeepAlive` 均在位；监听器 `Running`，保活任务 `LastResult=0`。04:32 那轮 CloudAgent 返回 2，是因为手动强跑的代理正持有单实例锁，属预期。
+- Android 工具链：`tools\android-sdk`、`jdk-17.0.20.1+1`、`gradle-8.9`、`android\keystore\release.jks` 都在，10-29 构建的 0.2.3 APK 仍在；本轮未改 Android 代码，未重跑 Gradle。
 - 内存约束：本机 16 GB，Ollama 9b + FunASR 同时加载时可用内存会掉到 5 GB 以下；这时再起第二个 CPU 版 FunASR 会 `MemoryError`（或 torch `c10.dll` 访问冲突崩溃）。转写走 GPU，不要并行跑第二个 ASR 进程。
 - 队列：本地 `prefetch/` 剩 4 个（100.3 / 100.5 / 111.6 / 156.8 分钟），服务器排队 6 个。其中 `job_f8865…`（100.3 分钟）是手动强跑时在摘要阶段被外部结束的，音频仍在，会在下一次空闲轮次重跑；目前没有“摘要断点续跑”，中断后转写会重做。
 
