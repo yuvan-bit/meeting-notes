@@ -232,6 +232,35 @@ Android 录音 ──分片上传──▶ FastAPI 控制面（SQLite + 文件�
 - 线上只读冒烟：`/health` queue 5 / notes 5；queued API 5；通知长连接 2 秒等待正常；Tailscale 直连 66ms。
 - 当前 5 个本地预取任务仍在等电脑空闲处理，测试没有触发转写，也没有改动业务数据。
 
+### 5.10 运行环境与工具箱修复（2026-10-30）
+
+现象：本地转写能跑，但摘要阶段全部失败；代理把 5 个已预取的长录音（合计约 8 小时 14 分）连续失败 3 次后移进 `data/cloud/orphaned/`。
+
+三个独立根因：
+
+1. **Ollama 模型清单损坏（摘要 404）**：`qwen3.5:4b` / `qwen3.5:9b` 的 manifest 引用的 blob 被删掉了（4b 缺 license 11 KB，9b 缺 params 109 B）。`/api/tags` 只读清单，所以 `--check` 显示「已安装」，但 `/api/show`、`/api/chat` 一律 404，摘要对 8 套候选配置逐个重试后报「所有本地摘要模型配置均失败」。
+   - 处理：备份到 `data/backup/ollama-manifests-20261030/`，从 manifest 里删掉缺失的 layer（模型权重、config、params 保留），修完 `ollama show` 和 `/api/chat` 均正常。注意 manifest 必须是无 BOM 的 UTF-8 JSON，带 BOM 会让 Ollama 报 `invalid character 'ï'`。
+2. **FunASR 断网时加载不了已缓存模型**：`AutoModel(model="paraformer-zh")` 每次构造都会访问 ModelScope 核对文件列表；断网时抛 `model 'paraformer-zh' is not registered`，看起来像模型不存在，实际是网络问题。
+   - 处理：新增 `app/models.py::resolve_model_dir()`，把 4 个模型别名解析到 `models/modelscope/models/<repo>/snapshots/master`，命中本地目录就交给 FunASR，完全离线加载。
+   - `app/cloud/agent.py` 把「模型未缓存 + 模型加载失败」以及网络类异常当成环境问题：保留本地音频、不消耗 3 次重试，避免像 ffprobe 那次一样把任务打成 orphan。
+3. **孤儿任务没有回收手段**：新增 `python -m app.cloud_agent requeue [--job <id>] [--dry-run]`，把 `orphaned/` 里服务器仍在排队的音频放回 `prefetch/`，`failures` 归零，并按音频时长从短到长重排（短任务先跑）。
+
+另外：
+
+- `CloudClient.queued_jobs()` 的 `limit` 收敛到服务端允许的 `1..10`（之前传 200 直接 422）。
+- `app/health.py` 改用 `/api/show` 逐个校验模型能否加载；`app/summarizer.py` 只对真正可用的模型重试，没有可用模型时直接提示「清单存在但缺少权重」。
+
+验证：
+
+- 本地全链路：`demo_meeting.wav` → 18 段转写 → `qwen3.5:9b`（num_gpu=8）生成纪要 → 归档资料库，105.8 秒完成。
+- 模型解析：4 个 FunASR 模型全部命中本地缓存，`unresolved_models()` 为空；转写日志只从本地 `snapshots/master` 加载，不再出现 `Downloading …`。
+- 长音频分段：100 分钟录音按停顿对齐切成 7 段（约 15 分钟/段），GPU 每段 21–24 秒，产出 236 KB `segments.json`、80 KB 逐字稿。
+- 长转写 map-reduce 摘要：9813 字逐字稿切 3 段，`qwen3.5:4b`（num_gpu=8）196 秒产出 2219 字课程笔记。
+- 云端全链路：`run --once --force` 处理 24.8 分钟课程录音，04:29 开始、04:34 上传成功（`note_4850d9db…`），服务器队列 7→6、笔记 5→6。
+- 测试：`pytest server/tests tests -q` → **58 passed**（新增 `tests/test_models.py` 7 项、`tests/test_requeue.py` 5 项、`tests/test_summarizer.py` 4 项）。
+- 内存约束：本机 16 GB，Ollama 9b + FunASR 同时加载时可用内存会掉到 5 GB 以下；这时再起第二个 CPU 版 FunASR 会 `MemoryError`（或 torch `c10.dll` 访问冲突崩溃）。转写走 GPU，不要并行跑第二个 ASR 进程。
+- 队列：本地 `prefetch/` 剩 4 个（100.3 / 100.5 / 111.6 / 156.8 分钟），服务器排队 6 个。其中 `job_f8865…`（100.3 分钟）是手动强跑时在摘要阶段被外部结束的，音频仍在，会在下一次空闲轮次重跑；目前没有“摘要断点续跑”，中断后转写会重做。
+
 ## 6. 常用命令
 
 ### 测试
@@ -244,7 +273,7 @@ Android 录音 ──分片上传──▶ FastAPI 控制面（SQLite + 文件�
 .venv\Scripts\python.exe -m pytest tests -q
 ```
 
-最近一次结果：服务端 36 项通过，PC 端 6 项通过。
+最近一次结果（2026-10-30）：服务端 + PC 端共 **54 项通过**。
 
 ### 本机
 
@@ -260,6 +289,10 @@ Android 录音 ──分片上传──▶ FastAPI 控制面（SQLite + 文件�
 
 # 同步本地纪要
 .venv\Scripts\python.exe -m app.cloud_agent push "data\library\2026\10\<条目目录>"
+
+# 把 orphaned/ 里失败过的音频放回预取队列（先 --dry-run 看清单）
+.venv\Scripts\python.exe -m app.cloud_agent requeue --dry-run
+.venv\Scripts\python.exe -m app.cloud_agent requeue
 ```
 
 ### Android 构建
@@ -379,19 +412,24 @@ sudo -u meeting env MEETING_DATA_DIR=/var/lib/meeting-notes \
 ## 10. 快速验收清单
 
 ```text
-[ ] /health 返回 ok=true，notes 数量符合预期
-[x] 长音频任务在 Ollama 和 ffmpeg/ffprobe 可用时能完成下载、转写和摘要；队列清空
+[x] /health 返回 ok=true（2026-10-30 04:35：queue 6 / notes 6）
+[x] 长音频任务在 Ollama 和 ffmpeg/ffprobe 可用时能完成下载、转写和摘要；24.8 分钟课程录音已跑通并回传
 [x] 缺少 ffmpeg/ffprobe 时本地任务保留在 prefetch，不会因连续失败被移入 orphan
 [x] Android `assembleRelease`、`testReleaseUnitTest` 通过；`lintRelease` 0 errors（4 warnings）
-[x] 服务端 36 项、PC 端 6 项测试通过
-[ ] 当前 5 个已预取长录音在电脑空闲后依次完成并回传（总约 8 小时 14 分音频）
+[x] 服务端 + PC 端 58 项测试通过（2026-10-30）
+[ ] 本地还有 4 个已预取长录音（100.3 / 100.5 / 111.6 / 156.8 分钟）等待空闲代理处理
 [x] OllamaKeepAlive 任务每 5 分钟检查，Ollama 停止后能自动拉起
+[x] `ollama show qwen3.5:4b` / `qwen3.5:9b` 可加载，`/api/chat` 能返回内容（manifest 已修）
+[x] 4 个 FunASR 模型全部命中本地缓存，`unresolved_models()` 为空（断网可转写）
+[x] 100 分钟录音分段转写（7 段）通过；9813 字逐字稿 map-reduce 摘要（3 段）通过
+[x] 工作台 `http://127.0.0.1:7861/` 返回 HTTP 200
+[x] `cloud_agent requeue` 能把 orphaned 任务放回 pretch 并按短任务优先排序
 [ ] /api/v1/app/latest 返回 version_code=5 / 0.2.3
 [ ] 手机安装 0.2.3 后能打开笔记，且二次打开秒显
 [ ] 新录一段 1 分钟音频，通知栏出现上传进度并很快完成
 [ ] 手机上传完成后，PC 的 `notify.log` 立即出现「收到服务器新音频通知」，随后 agent.log 出现「已预取音频」
 [ ] 联网时 `data/cloud/prefetch/` 出现任务；断网后仍能完成转写并写入 outbox；恢复联网后自动上传
-[ ] PC 空闲满 10 分钟后，agent.log 出现「开始本地转写」而不是旧的「领取任务」
+[x] PC 空闲后 agent.log 出现「开始本地转写」，结果直接上传（2026-10-30 04:29、04:34）
 [x] 安全组放行后 tailscale ping 显示 direct（PC/手机均为 53ms 左右）
 [ ] git status 中没有 data/、APK、keystore、promo/ 等不应提交的内容
 ```

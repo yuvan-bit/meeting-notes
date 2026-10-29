@@ -223,6 +223,14 @@ sudo -u meeting .venv/bin/python -m server.cli publish-apk /path/meeting-notes.a
 
 云端配置见 `/etc/meeting-notes.env`，完整 API 契约见 [docs/cloud-architecture.md](docs/cloud-architecture.md)。
 
+## 排障
+
+- **摘要报「所有本地摘要模型配置均失败」**：先执行 `ollama list` 和 `ollama show <模型>`。模型出现在列表里、但 `ollama show` 返回 `model not found`，说明清单还在、权重 blob 被清理软件删掉了，重新 `ollama pull <模型>` 即可；本仓库的 `--check` 会逐个 `/api/show` 校验，不再只看列表。
+- **代理把任务移进 `data/cloud/orphaned/`**：修好 Ollama / ffmpeg 后先 `python -m app.cloud_agent requeue --dry-run` 预览，再去掉 `--dry-run` 放回预取队列；失败次数会归零，并按音频时长从短到长排队。
+- **断网时转写失败**：确认 `models/modelscope/models/` 下已有 Paraformer、VAD、标点、cam++ 四个模型快照。应用会把本地快照目录直接交给 FunASR，命中缓存时不访问 ModelScope。
+- **转写报 `MemoryError` 或 torch `c10.dll` 崩溃**：本机可用内存不够同时装下 FunASR 和 Ollama 大模型。先关掉其它占内存的程序、等摘要模型卸载后再转写；不要并行启动第二个转写进程。
+- **启动时报 `Python Launcher is sorry to say ... No Python at ...`**：`.venv/pyvenv.cfg` 的 `home` 指向的基础 Python 被删了。装回 Python 3.11.9 到原路径即可；不要为了省事删除 `.venv`，那会丢掉 5 GB 依赖。
+
 ## 测试
 
 ```bash
