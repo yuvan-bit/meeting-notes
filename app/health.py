@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from . import config
-from .summarizer import check_ollama
+from .summarizer import check_ollama, usable_models
 from .transcriber import gpu_info
 
 
@@ -69,9 +69,21 @@ def run_checks() -> str:
         lines.append(
             _line("Ollama", True, f"`{config.OLLAMA_URL}`，模型：{', '.join(models) or '无'}")
         )
+        usable = usable_models()
         for required in (config.DEFAULT_LLM, config.FAST_LLM):
             found = required in models
-            lines.append(_line(f"摘要模型 {required}", found, "已安装" if found else "未安装"))
+            if found and usable is not None and required not in usable:
+                lines.append(
+                    _line(
+                        f"摘要模型 {required}",
+                        False,
+                        "清单存在但无法加载（通常缺少 blob），请重新 `ollama pull`",
+                    )
+                )
+            else:
+                lines.append(
+                    _line(f"摘要模型 {required}", found, "已安装" if found else "未安装")
+                )
     else:
         lines.append(_line("Ollama", False, message))
 

@@ -111,6 +111,8 @@ class CloudClient:
         return response.json()
 
     def queued_jobs(self, limit: int = 3) -> list[dict]:
+        # 服务端限制 1..10，传大了会 422
+        limit = max(1, min(10, int(limit)))
         try:
             response = self._client.get(
                 "/api/v1/agent/jobs/queued",

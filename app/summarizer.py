@@ -49,6 +49,33 @@ def check_ollama(timeout: float = 5) -> tuple[bool, list[str], str]:
         )
 
 
+def usable_models(timeout: float = 5) -> set[str] | None:
+    """返回 Ollama 真正能加载的模型名。
+
+    `/api/tags` 只反映清单文件；如果 manifest 里引用的 blob 被清理掉，
+    模型会出现在列表里，但 `/api/chat` 与 `/api/show` 都返回 404。
+    这里逐个 `/api/show` 校验，避免摘要阶段对坏模型反复重试。
+    Ollama 不可用时返回 None。
+    """
+
+    ok, models, _ = check_ollama(timeout=timeout)
+    if not ok:
+        return None
+    usable: set[str] = set()
+    for name in models:
+        try:
+            response = requests.post(
+                f"{config.OLLAMA_URL}/api/show",
+                json={"model": name},
+                timeout=timeout,
+            )
+        except requests.RequestException:
+            return usable or None
+        if response.status_code == 200:
+            usable.add(name)
+    return usable
+
+
 def _ollama_executable() -> str | None:
     found = shutil.which("ollama")
     if found:
@@ -158,6 +185,8 @@ class Summarizer:
         self.content_type = "course" if content_type == "course" else "meeting"
         self.active: tuple[str, int | None] | None = None
         self.meta: SummaryMeta | None = None
+        self._available: set[str] | None = None
+        self._available_checked = False
 
     @property
     def label(self) -> str:
@@ -270,7 +299,22 @@ class Summarizer:
                 print(f"[摘要] {model} / num_gpu={num_gpu} 失败：{exc}", file=sys.stderr, flush=True)
                 self.active = None
 
-        for model, num_gpu in self._candidates():
+        candidates = self._candidates()
+        if not self._available_checked:
+            self._available = usable_models()
+            self._available_checked = True
+        available = self._available
+        if available is not None:
+            # 坏模型（manifest 缺 blob）会被 `/api/show` 拒绝，别在它身上反复重试
+            candidates = [item for item in candidates if item[0] in available]
+            if not candidates:
+                raise SummaryError(
+                    "Ollama 里没有可加载的摘要模型：模型可能只留下清单、缺少权重文件。"
+                    f"请重新拉取 {config.DEFAULT_LLM} 或 {config.FAST_LLM}，"
+                    "并运行 `ollama show <模型>` 确认。"
+                )
+
+        for model, num_gpu in candidates:
             try:
                 content = self._chat(model, messages, num_predict, num_gpu)
                 self.active = (model, num_gpu)

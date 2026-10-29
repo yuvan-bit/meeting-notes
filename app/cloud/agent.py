@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import re
 import shutil
 import time
 from datetime import datetime
@@ -9,6 +11,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..locks import ProcessingBusy
+from ..models import unresolved_models
 from ..pipeline import JobResult, run_pipeline
 from .client import CloudClient, CloudError
 from .config import (
@@ -50,6 +53,47 @@ PIPELINE_FILE_KEYS = {
 
 class AgentError(RuntimeError):
     pass
+
+
+# 断网或模型站点不可达时 FunASR/Ollama 会抛出这些字样，属于环境问题，
+# 不应该消耗本地任务的 3 次重试机会。
+_NETWORK_HINTS = (
+    "getaddrinfo",
+    "name resolution",
+    "name or service not known",
+    "temporary failure in name resolution",
+    "nodename nor servname",
+    "network is unreachable",
+    "connection aborted",
+    "connection refused",
+    "connection reset",
+    "connection error",
+    "max retries exceeded",
+    "timed out",
+    "timeout",
+    "ssl:",
+    "proxy",
+)
+
+
+def _is_network_error(exc: BaseException) -> bool:
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        text = str(current).lower()
+        if any(hint in text for hint in _NETWORK_HINTS):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+def _is_environment_failure(exc: BaseException, missing_models: list[str]) -> bool:
+    """模型没缓存 + 加载失败，或明确的网络错误：保留音频、不计数。"""
+
+    if missing_models and "FunASR 模型加载失败" in str(exc):
+        return True
+    return _is_network_error(exc)
 
 
 def _audio_suffix(filename: str) -> str:
@@ -341,6 +385,11 @@ class CloudAgent:
             recording.get("size_bytes", 0),
             recording.get("duration_s"),
         )
+        missing_models = unresolved_models()
+        if missing_models:
+            logger.info(
+                "ASR 模型尚未缓存，首次使用需要联网下载：%s", "、".join(missing_models)
+            )
         try:
             result = self.pipeline(
                 audio,
@@ -361,6 +410,11 @@ class CloudAgent:
             logger.warning("本机算力正被其他任务占用，稍后重试：%s", job_id)
         except Exception as exc:
             logger.exception("本地转写失败：%s", job_id)
+            if _is_environment_failure(exc, missing_models):
+                logger.warning(
+                    "ASR 模型或网络暂不可用，保留本地音频、不计失败次数：%s", job_id
+                )
+                return
             self._record_local_failure(folder, manifest, exc)
 
     def _record_local_failure(self, folder: Path, manifest: dict, exc: Exception) -> None:
@@ -405,6 +459,109 @@ def collect_status(
     except CloudError as exc:
         error = str(exc)
     return status, health, error
+
+
+def _orphan_job_id(folder: Path) -> str:
+    try:
+        data = json.loads((folder / PREFETCH_MANIFEST).read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("job_id"):
+            return str(data["job_id"])
+    except (OSError, ValueError):
+        pass
+    match = re.match(r"(job_[0-9a-fA-F]+)", folder.name)
+    return match.group(1) if match else folder.name
+
+
+def requeue_orphans(
+    only: str = "",
+    queued_ids: set[str] | None = None,
+    orphan_dir: Path | None = None,
+    prefetch_dir: Path | None = None,
+    dry_run: bool = False,
+) -> list[dict]:
+    """把 `orphaned/` 里的音频放回预取队列。
+
+    只搬移服务器队列里还在的任务；`failures` 归零，避免下一次失败就直接进 orphan。
+    按音频时长从短到长搬移，`next_local_job()` 按目录 mtime 取任务，于是短任务先跑。
+    """
+
+    orphan_dir = orphan_dir or ORPHAN_DIR
+    prefetch_dir = prefetch_dir or PREFETCH_DIR
+    if not orphan_dir.is_dir():
+        return []
+
+    candidates: list[tuple[float, Path, dict]] = []
+    results: list[dict] = []
+    for folder in sorted(orphan_dir.iterdir()):
+        if not folder.is_dir():
+            continue
+        manifest_path = folder / PREFETCH_MANIFEST
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            results.append({"path": str(folder), "status": "清单无法读取"})
+            continue
+        if not isinstance(manifest, dict):
+            results.append({"path": str(folder), "status": "清单格式无效"})
+            continue
+        job_id = _orphan_job_id(folder)
+        if only and only != job_id:
+            continue
+        if queued_ids is not None and job_id not in queued_ids:
+            results.append({"job_id": job_id, "status": "服务器队列已无此任务，跳过"})
+            continue
+        if (prefetch_dir / job_id).exists():
+            results.append({"job_id": job_id, "status": "预取队列里已有同名任务，跳过"})
+            continue
+        audio_name = str(manifest.get("audio_file") or "")
+        if not audio_name or not (folder / audio_name).is_file():
+            results.append({"job_id": job_id, "status": "音频文件缺失，跳过"})
+            continue
+        recording = manifest.get("recording") or {}
+        duration = float(recording.get("duration_s") or 0.0)
+        candidates.append((duration, folder, manifest))
+
+    candidates.sort(key=lambda item: item[0])
+    if dry_run:
+        return [
+            {
+                "job_id": _orphan_job_id(folder),
+                "status": "可放回预取队列（演练，未搬移）",
+                "duration_s": duration,
+            }
+            for duration, folder, _ in candidates
+        ]
+    if not candidates:
+        return results
+    prefetch_dir.mkdir(parents=True, exist_ok=True)
+    for duration, folder, manifest in candidates:
+        job_id = _orphan_job_id(folder)
+        target = prefetch_dir / job_id
+        try:
+            shutil.move(str(folder), str(target))
+        except OSError as exc:
+            results.append({"job_id": job_id, "status": f"搬移失败：{exc}"})
+            continue
+        manifest["failures"] = 0
+        manifest.pop("last_error", None)
+        manifest["requeued_at"] = datetime.now().replace(microsecond=0).isoformat()
+        try:
+            (target / PREFETCH_MANIFEST).write_text(
+                json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        except OSError as exc:
+            results.append({"job_id": job_id, "status": f"已搬移但清单写入失败：{exc}"})
+            continue
+        # shutil.move 会保留旧 mtime；重置成当前时间，保证 next_local_job() 按
+        # “短任务先跑”的顺序取队列
+        try:
+            os.utime(target, None)
+        except OSError:
+            pass
+        results.append(
+            {"job_id": job_id, "status": "已放回预取队列", "duration_s": duration}
+        )
+    return results
 
 
 def cleanup_inbox(max_age_hours: int = 48) -> int:

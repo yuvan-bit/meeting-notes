@@ -102,11 +102,14 @@ class Transcriber:
     def _build(self, device: str):
         from funasr import AutoModel
 
+        from .models import resolve_model_dir
+
+        # 传本地快照目录：FunASR 就不会在构造模型时访问 ModelScope，断网也能转写
         kwargs = {
-            "model": config.ASR_MODEL,
-            "vad_model": config.VAD_MODEL,
-            "punc_model": config.PUNC_MODEL,
-            "spk_model": config.SPK_MODEL,
+            "model": resolve_model_dir(config.ASR_MODEL),
+            "vad_model": resolve_model_dir(config.VAD_MODEL),
+            "punc_model": resolve_model_dir(config.PUNC_MODEL),
+            "spk_model": resolve_model_dir(config.SPK_MODEL),
             "device": device,
             "disable_update": True,
         }

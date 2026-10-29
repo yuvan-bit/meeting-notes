@@ -8,7 +8,7 @@ import time
 from dataclasses import replace
 from logging.handlers import RotatingFileHandler
 
-from .cloud.agent import CloudAgent, cleanup_inbox, collect_status
+from .cloud.agent import CloudAgent, cleanup_inbox, collect_status, requeue_orphans
 from .cloud.client import CloudClient, CloudError
 from .cloud.importer import LocalImportError, push_entry, resolve_entry
 from .cloud.config import (
@@ -201,6 +201,38 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0 if health else 1
 
 
+def cmd_requeue(args: argparse.Namespace) -> int:
+    credentials = _load_or_exit()
+    with CloudClient(credentials.server_url, credentials.token) as client:
+        try:
+            items = client.queued_jobs(limit=10)
+        except CloudError as exc:
+            print(f"读取服务器队列失败：{exc}")
+            return 1
+    # 服务端单页最多 10 条；取满 10 条时无法确认是否还有更多，保守起见不做“已不在队列”过滤
+    truncated = len(items) >= 10
+    queued = None if truncated else {
+        str(item.get("job_id")) for item in items if item.get("job_id")
+    }
+    if truncated:
+        print("提示：服务器排队超过 10 个，无法完整核对，直接放回本地任务。")
+    results = requeue_orphans(only=args.job, queued_ids=queued, dry_run=args.dry_run)
+    if not results:
+        print("没有需要放回预取队列的任务。")
+        return 0
+    for item in results:
+        duration = item.get("duration_s")
+        suffix = f"（{duration / 60:.1f} 分钟）" if duration else ""
+        print(f"{item.get('job_id') or item.get('path')}: {item['status']}{suffix}")
+    moved = sum(1 for item in results if item["status"] == "已放回预取队列")
+    queue_note = "未知" if queued is None else str(len(queued))
+    if args.dry_run:
+        print(f"演练结束：{len(results)} 个任务可放回；服务器当前排队 {queue_note} 个。")
+    else:
+        print(f"共 {moved} 个任务已放回预取队列；服务器当前排队 {queue_note} 个。")
+    return 0
+
+
 def cmd_push(args: argparse.Namespace) -> int:
     _load_or_exit()
     try:
@@ -259,6 +291,13 @@ def build_parser() -> argparse.ArgumentParser:
     push = sub.add_parser("push", help="把本地资料库的一篇纪要同步到手机端")
     push.add_argument("entry", help="资料库条目目录，或条目 job_id")
     push.set_defaults(func=cmd_push)
+
+    requeue = sub.add_parser(
+        "requeue", help="把 orphaned/ 里失败过的音频放回预取队列"
+    )
+    requeue.add_argument("--job", default="", help="只处理指定 job_id")
+    requeue.add_argument("--dry-run", action="store_true", help="只列出，不搬移")
+    requeue.set_defaults(func=cmd_requeue)
 
     unpair = sub.add_parser("unpair", help="删除本机配对信息")
     unpair.add_argument("--yes", action="store_true", help="不询问直接删除")
