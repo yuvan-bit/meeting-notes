@@ -60,9 +60,22 @@ def run_checks() -> str:
     else:
         lines.append(_line("ffmpeg", False, "未找到，请安装并加入 PATH"))
 
-    for package in ("funasr", "modelscope", "gradio", "requests"):
+    for package in ("funasr", "modelscope", "faster-whisper", "gradio", "requests"):
         version = _version(package)
         lines.append(_line(package, version != "未安装", version))
+
+    if config.ASR_ENGINE == "whisper":
+        model_dir = Path(config.WHISPER_MODEL)
+        model_bin = model_dir / "model.bin"
+        if model_bin.is_file():
+            size_gb = model_bin.stat().st_size / 1024**3
+            lines.append(_line("Whisper 模型", True, f"`{model_dir}`（{size_gb:.2f} GB）"))
+        else:
+            lines.append(
+                _line("Whisper 模型", False, f"缺少 `{model_bin}`，转写将回退 FunASR")
+            )
+    else:
+        lines.append(_line("ASR 引擎", True, f"FunASR（{config.ASR_ENGINE}）"))
 
     ok, models, message = check_ollama()
     if ok:

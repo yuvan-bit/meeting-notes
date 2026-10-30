@@ -29,7 +29,7 @@ Android App
 PC 通知监听（登录常驻，一条长连接等待服务器推送）
   服务器新音频 → 立即触发
 PC 空闲代理（30 分钟兜底检查）
-  联网预取音频 → 本地队列 → 空闲检测 → 现有 FunASR/Ollama pipeline
+  联网预取音频 → 本地队列 → 空闲检测 → 现有 Whisper/FunASR + Ollama pipeline
   → 本地归档 + outbox → 联网时回传结果
 ```
 

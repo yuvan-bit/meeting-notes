@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from .transcriber import Transcriber
+from .transcriber import create_transcriber
 
 
 def _load_chunks(args: argparse.Namespace) -> list[dict]:
@@ -29,7 +29,7 @@ def main() -> int:
     args = parser.parse_args()
 
     chunks = _load_chunks(args)
-    transcriber = Transcriber(args.device)
+    transcriber = create_transcriber(args.device)
     merged = []
     try:
         device = transcriber.load(lambda message: print(message, flush=True))
@@ -50,6 +50,7 @@ def main() -> int:
 
     payload = {
         "device": device,
+        "engine": transcriber.engine_name,
         "chunks": len(chunks),
         "segments": [segment.to_dict() for segment in merged],
     }

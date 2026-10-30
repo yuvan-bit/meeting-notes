@@ -1,6 +1,6 @@
 # 项目交接说明
 
-> 更新时间：2026-10-26
+> 更新时间：2026-10-30
 > 适用对象：接手本项目的开发者或 AI 代理
 > 先读：`README.md`（安装与使用）、本文件（当前状态与注意事项）
 
@@ -20,7 +20,7 @@
 ### 仓库
 
 - 分支：`main`
-- 最后提交：`f313a1e Fix desktop shortcut: blank workbench window and duplicate-launch dialog`
+- 最后提交：以 `git log -1` 为准
 - 本次改动已提交到 `main`；是否已推送以 `git status -sb` 为准。
 - 公开仓库：`github.com/yuvan-bit/meeting-notes`（MIT）。提交前确认没有私有纪要、密钥或部署信息。
 
@@ -52,7 +52,7 @@
 Android 录音 ──分片上传──▶ FastAPI 控制面（SQLite + 文件仓库）
                                   ▲
                                   │ 预取音频 / 回传结果
-                       PC 空闲代理（FunASR + Ollama）
+                       PC 空闲代理（Whisper/FunASR + Ollama）
                                   │
                                   ▼
                         本机资料库 data/library/年/月/...
@@ -261,7 +261,67 @@ Android 录音 ──分片上传──▶ FastAPI 控制面（SQLite + 文件�
 - 计划任务：`MeetingNotesCloudAgent`、`MeetingNotesNotifyListener`、`OllamaKeepAlive` 均在位；监听器 `Running`，保活任务 `LastResult=0`。04:32 那轮 CloudAgent 返回 2，是因为手动强跑的代理正持有单实例锁，属预期。
 - Android 工具链：`tools\android-sdk`、`jdk-17.0.20.1+1`、`gradle-8.9`、`android\keystore\release.jks` 都在，10-29 构建的 0.2.3 APK 仍在；本轮未改 Android 代码，未重跑 Gradle。
 - 内存约束：本机 16 GB，Ollama 9b + FunASR 同时加载时可用内存会掉到 5 GB 以下；这时再起第二个 CPU 版 FunASR 会 `MemoryError`（或 torch `c10.dll` 访问冲突崩溃）。转写走 GPU，不要并行跑第二个 ASR 进程。
-- 队列：本地 `prefetch/` 剩 4 个（100.3 / 100.5 / 111.6 / 156.8 分钟），服务器排队 6 个。其中 `job_f8865…`（100.3 分钟）是手动强跑时在摘要阶段被外部结束的，音频仍在，会在下一次空闲轮次重跑；目前没有“摘要断点续跑”，中断后转写会重做。
+- 队列：本节记录时本地 `prefetch/` 剩 4 个（100.3 / 100.5 / 111.6 / 156.8 分钟），服务器排队 6 个。其中 `job_f8865…`（100.3 分钟）是手动强跑时在摘要阶段被外部结束的，音频仍在，会在下一次空闲轮次重跑；目前没有“摘要断点续跑”，中断后转写会重做。后续这 5 个长录音已在 05:32–07:45 全部处理并回传，见 5.11。
+
+### 5.11 默认 ASR 切换为 Whisper（2026-10-30）
+
+- **引擎**：新增 `app/whisper_transcriber.py`，可选 `MEETING_ASR_ENGINE=whisper`，使用 faster-whisper 1.2.1 + CTranslate2，模型目录 `models/faster-whisper-small`（约 484MB，已被 `.gitignore` 排除，不要提交）。默认引擎仍是 FunASR（见 5.12），Whisper 失败时也回退 FunASR。
+- **显存保护**：装载前调用 `free_vram()`；空闲显存低于 `MEETING_WHISPER_VRAM_MIN_GB`（默认 2.5GB）直接用 CPU/int8。GPU 装载失败，或转写抛 OOM/cuBLAS/cuDNN 类错误时，重建 CPU 模型重试一次；仍失败或模型缺失则回退 FunASR，并在日志说明原因。每段转写前再检查一次，低于 0.8GB 会切 CPU。
+- **分段**：Whisper 阈值 600s 触发、目标 600s、最短 300s、最长 900s；FunASR 保持 1800/900/300/1200。复用 `silencedetect + plan_boundaries + split_wav`，worker 合并时间轴并加「第N段」前缀。
+- **说话人**：Whisper 不提供说话人分离，所有段落标为「发言人0」，转写稿抬头和警告会注明；`--speakers 0=张三` 在 Whisper 模式下不起作用。需要 cam++ 时设 `MEETING_ASR_ENGINE=funasr`。
+- **引擎记录**：`asr_worker` 回报实际引擎（`whisper`/`funasr`），`transcript.md/json`、`meta.json` 记录 `asr_engine`，回退时文档不会误写成 Whisper。
+- **Windows CUDA**：CTranslate2 不会自己找 `torch/lib` 的 cuBLAS/cuDNN；`whisper_transcriber.py` 在导入前把该目录加入 DLL 搜索路径和 `PATH`。
+- **依赖**：`requirements.txt` 新增 `faster-whisper>=1.2,<2`；当前环境已装 1.2.1。
+- **验证**：
+  - 13.5 秒中文 TTS：`cuda/float16`，3 段、49 字；模型装载约 1.2 秒。
+  - 1494.06 秒合成音频：切成 2 段（600 + 894 秒），段时长合计与源文件完全一致；两段清单合并的偏移和「第2段发言人0」前缀已核对。
+  - 设备选择：模拟 1.2GB 空闲显存 → CPU/int8；6GB → CUDA/float16；强制 `cpu` 和无 GPU 均落到 CPU。
+  - 完整流水线：13.5 秒 TTS → Whisper（cuda）→ `qwen3.5:4b` 纪要 → 归档，24.3 秒完成；`transcript.md` 抬头为「Whisper」且带说话人说明，`meta.json` 含 `asr_engine=whisper`。测试条目已删除。
+  - `pytest server/tests tests -q` → **58 passed**。
+- **尚未验证**：还没用真实长会议跑完「Whisper 转写 → Ollama 纪要 → 回传」的完整流水线；下一次服务器入队任务会自然覆盖。Whisper 与 FunASR 的真实录音识别质量也还没有做对照。
+- **队列现状（2026-10-30 09:20）**：本机 `prefetch/`、`outbox/`、`orphaned/` 均为空；05:32–07:45 代理已用旧 FunASR 引擎处理完 5 个长录音并全部回传成功。服务器端数字本轮未复核：`app.cloud_agent status` 连接 Tailscale HTTPS 时握手超时。
+- **自检**：`python -m app.cli --check` 已识别 faster-whisper 1.2.1、本地 Whisper 模型（0.45GB）和 CUDA 12.8，全部 OK。
+
+### 5.12 FunASR / Whisper 准确度对比（2026-10-30）
+
+测试集全部是本地合成音（Windows SAPI，Microsoft Huihui）：`demo_meeting.wav`（57.6 秒，7 句、3 个音色变体）、4 条 10 秒左右的短句（数字/日期、技术术语、人名、中英混合），以及同一会议音频叠加白噪声（约 10dB SNR）的版本。共 6 条、533 个参考字符。
+
+评分口径：繁转简（OpenCC）、中文数字/百分比/日期统一为阿拉伯形式、去标点/空格/大小写，按字符计算 CER。FunASR 为 SeACo-Paraformer-large + FSMN-VAD + CT-Punc + CAM++；Whisper 为 faster-whisper small、`cuda/float16`、`beam_size=5`、`language=zh`。
+
+| 场景 | 时长 | FunASR CER | Whisper CER |
+|---|---:|---:|---:|
+| demo_meeting（3 个音色变体） | 57.6s | 3.6%（7/193） | 5.2%（10/193） |
+| 数字/日期 | 10.4s | 0%（0/38） | 0%（0/38） |
+| 技术术语 | 11.1s | 0%（0/39） | 15.4%（6/39） |
+| 人名（语速较慢） | 10.0s | 0%（0/31） | 9.7%（3/31） |
+| 中英混合（语速较快） | 9.7s | 0%（0/39） | 0%（0/39） |
+| 会议音频 + 白噪声 | 57.6s | 0.5%（1/193） | 5.2%（10/193） |
+
+汇总：
+
+| 指标 | FunASR | Whisper |
+|---|---:|---:|
+| 干净音频 micro CER | **2.06%**（7/340） | 5.59%（19/340） |
+| 含噪音频 micro CER | **0.52%**（1/193） | 5.18%（10/193） |
+| 全部 micro CER | **1.50%**（8/533） | 5.44%（29/533） |
+| 整条完全正确 | **4/6** | 2/6 |
+| 模型装载耗时 | 49.7s | **0.95s** |
+| 156.3 秒音频纯转写耗时 | 9.02s（RTF 0.058） | **5.63s（RTF 0.036）** |
+| 说话人分离 | **3 人（正确）** | 不支持，统一发言人0 |
+
+典型错误：
+
+- FunASR：`准备好`→`往后推`、`用例`→`用力`、`测试环境周五前就绪`→`测试环境模块的就绪`。
+- Whisper：`权限`→`全线`、`联调`→`连条`（3 次）、`风控`→`封控`、`灰度`→`挥赌`、`李思远`→`李思源`、`就绪`→`就续`；另有一条输出为繁体中文。
+
+结论与边界：
+
+- 在这组中文合成音上，FunASR 的字符准确率、噪声鲁棒性和说话人分离都明显更好；Whisper small 的主要问题是中文同音字/领域词混淆，且偶发繁体输出。
+- Whisper 的优势是模型装载快、纯转写 RTF 更低，中英混合样本与 FunASR 打平；如果换成 medium/large 或更大的模型，准确率可能提升，但本机 8GB 显存和耗时会明显增加，尚未测试。
+- 样本只有 6 条、533 字，且全部是 TTS，**不能直接代表真实会议**；结论只用于“当前默认 small 模型是否适合中文会议”这个决策。真实录音还需要带人工校对文本的测试集。
+- 已按这组数据把默认引擎切回 `MEETING_ASR_ENGINE=funasr`；Whisper 保留为可选（`MEETING_ASR_ENGINE=whisper`），换 medium/large 或更大模型后可再评估。
+
+稳定性补充：`app/cloud/agent.py` 的 outbox 目录重命名增加了 5 次、每次 100ms 的 `PermissionError` 重试，避免 Windows 索引/杀毒软件短暂占用导致本地结果被误判为失败。全量测试连跑两次均为 **58 passed**。
 
 ## 6. 常用命令
 
@@ -275,7 +335,7 @@ Android 录音 ──分片上传──▶ FastAPI 控制面（SQLite + 文件�
 .venv\Scripts\python.exe -m pytest tests -q
 ```
 
-最近一次结果（2026-10-30）：服务端 + PC 端共 **54 项通过**。
+最近一次结果（2026-10-30）：服务端 + PC 端共 **58 项通过**。
 
 ### 本机
 
@@ -419,7 +479,15 @@ sudo -u meeting env MEETING_DATA_DIR=/var/lib/meeting-notes \
 [x] 缺少 ffmpeg/ffprobe 时本地任务保留在 prefetch，不会因连续失败被移入 orphan
 [x] Android `assembleRelease`、`testReleaseUnitTest` 通过；`lintRelease` 0 errors（4 warnings）
 [x] 服务端 + PC 端 58 项测试通过（2026-10-30）
-[ ] 本地还有 4 个已预取长录音（100.3 / 100.5 / 111.6 / 156.8 分钟）等待空闲代理处理
+[x] 04:35 时剩余的 5 个长录音已于 05:32–07:45 全部转写并回传；09:20 本机 prefetch/outbox/orphaned 均为空
+[x] Whisper 模型本地加载（cuda/float16），13.5 秒 TTS 转写成功
+[x] 1494 秒音频按 600/900 秒阈值切成 2 段，时间轴合并正确
+[x] 空闲显存低于 2.5GB 时选择 CPU；GPU 失败可回退 CPU/FunASR
+[x] `app.cli --check` 识别 faster-whisper 1.2.1 与本地 Whisper 模型
+[x] 合成音频跑通 Whisper → qwen3.5:4b → 归档完整流水线（24.3 秒）
+[x] 默认 ASR 已切回 FunASR；Whisper 仅通过 `MEETING_ASR_ENGINE=whisper` 启用
+[ ] 真实长会议跑完 Whisper（可选引擎）→ Ollama 纪要 → 回传全链路
+[ ] 服务器 `/health` 队列与笔记数复核（2026-10-30 09:20 Tailscale 握手超时）
 [x] OllamaKeepAlive 任务每 5 分钟检查，Ollama 停止后能自动拉起
 [x] `ollama show qwen3.5:4b` / `qwen3.5:9b` 可加载，`/api/chat` 能返回内容（manifest 已修）
 [x] 4 个 FunASR 模型全部命中本地缓存，`unresolved_models()` 为空（断网可转写）
@@ -433,5 +501,5 @@ sudo -u meeting env MEETING_DATA_DIR=/var/lib/meeting-notes \
 [ ] 联网时 `data/cloud/prefetch/` 出现任务；断网后仍能完成转写并写入 outbox；恢复联网后自动上传
 [x] PC 空闲后 agent.log 出现「开始本地转写」，结果直接上传（2026-10-30 04:29、04:34）
 [x] 安全组放行后 tailscale ping 显示 direct（PC/手机均为 53ms 左右）
-[ ] git status 中没有 data/、APK、keystore、promo/ 等不应提交的内容
+[x] git status 中没有 data/、APK、keystore、promo/、models/ 等不应提交的内容（2026-10-30 09:25）
 ```

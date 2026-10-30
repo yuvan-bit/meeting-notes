@@ -52,6 +52,7 @@ class JobResult:
     content_type: str = "meeting"
     content_type_label: str = "会议"
     asr_chunks: int = 1
+    asr_engine: str = "funasr"
     topic: str = ""
     summary: str = ""
     created_at: str = ""
@@ -74,16 +75,25 @@ def _transcript_markdown(
         f"- 源文件：{result.input_name}",
         f"- 时长：{format_ts(result.duration_s * 1000)}",
         f"- 转写设备：{result.asr_device}",
+        f"- 转写引擎：{'Whisper' if result.asr_engine == 'whisper' else 'FunASR'}",
         f"- 说话人：{'、'.join(dict.fromkeys(names.values()))}",
     ]
     if result.asr_chunks > 1:
-        lines.append(
-            f"- 分段：{result.asr_chunks} 段（长音频按停顿自动切分，发言人编号按段独立）"
+        detail = (
+            "长音频按停顿自动切分，Whisper 模式不区分说话人"
+            if result.asr_engine == "whisper"
+            else "长音频按停顿自动切分，发言人编号按段独立"
         )
+        lines.append(f"- 分段：{result.asr_chunks} 段（{detail}）")
     lines.extend(
         [
             "",
-            "> 发言人编号由声纹聚类自动生成，跨会议不具可比性；建议按会前报名字人工核对。",
+            (
+                "> Whisper 模式暂不提供说话人分离，内容统一标记为发言人0；"
+                "长音频按停顿分段识别。"
+                if result.asr_engine == "whisper"
+                else "> 发言人编号由声纹聚类自动生成，跨会议不具可比性；建议按会前报名字人工核对。"
+            ),
             "",
             "## 逐字稿",
             "",
@@ -138,7 +148,7 @@ def _transcribe_in_worker(
     work_dir: Path,
     report: ProgressFn,
     chunks: list[AudioChunk] | None = None,
-) -> tuple[list[Segment], str, int]:
+) -> tuple[list[Segment], str, int, str]:
     # ASR 放在子进程里跑：进程退出后 CUDA 显存才会完整归还给 Ollama
     output_path = work_dir / "segments.json"
     log_path = work_dir / "asr.log"
@@ -213,7 +223,8 @@ def _transcribe_in_worker(
     if not segments:
         raise TranscriptionError("没有识别到任何语音内容。")
     chunk_count = int(payload.get("chunks") or 1)
-    return segments, payload.get("device") or asr_device, chunk_count
+    engine = str(payload.get("engine") or config.ASR_ENGINE)
+    return segments, payload.get("device") or asr_device, chunk_count, engine
 
 
 def _prepare_chunks(
@@ -221,15 +232,18 @@ def _prepare_chunks(
     duration_s: float,
     work_dir: Path,
     report: ProgressFn,
+    target_s: int | None = None,
+    min_chunk_s: int | None = None,
+    max_chunk_s: int | None = None,
 ) -> list[AudioChunk] | None:
     report(0.1, "音频较长，正在按停顿位置规划分段…")
     silences = detect_silences(wav_path)
     boundaries = plan_boundaries(
         duration_s,
         silences,
-        target_s=config.ASR_CHUNK_TARGET_S,
-        min_chunk_s=config.ASR_CHUNK_MIN_S,
-        max_chunk_s=config.ASR_CHUNK_MAX_S,
+        target_s=target_s or config.ASR_CHUNK_TARGET_S,
+        min_chunk_s=min_chunk_s or config.ASR_CHUNK_MIN_S,
+        max_chunk_s=max_chunk_s or config.ASR_CHUNK_MAX_S,
     )
     if not boundaries:
         return None
@@ -313,31 +327,75 @@ def _run_pipeline(
         report(0.06, "转换为 16kHz 单声道 WAV…")
         convert_to_wav(source, wav_path)
 
-        report(0.12, "加载 FunASR 模型…")
+        whisper_engine = config.ASR_ENGINE == "whisper"
+        engine_label = "Whisper" if whisper_engine else "FunASR"
+        chunk_threshold = (
+            config.WHISPER_CHUNK_THRESHOLD_S
+            if whisper_engine
+            else config.ASR_CHUNK_THRESHOLD_S
+        )
+        chunk_target = (
+            config.WHISPER_CHUNK_TARGET_S
+            if whisper_engine
+            else config.ASR_CHUNK_TARGET_S
+        )
+        chunk_min = (
+            config.WHISPER_CHUNK_MIN_S
+            if whisper_engine
+            else config.ASR_CHUNK_MIN_S
+        )
+        chunk_max = (
+            config.WHISPER_CHUNK_MAX_S
+            if whisper_engine
+            else config.ASR_CHUNK_MAX_S
+        )
+
+        report(0.12, f"加载 {engine_label} 模型…")
         chunks: list[AudioChunk] | None = None
-        if duration_s > config.ASR_CHUNK_THRESHOLD_S:
-            chunks = _prepare_chunks(wav_path, duration_s, work_dir, report)
+        if duration_s > chunk_threshold:
+            chunks = _prepare_chunks(
+                wav_path,
+                duration_s,
+                work_dir,
+                report,
+                target_s=chunk_target,
+                min_chunk_s=chunk_min,
+                max_chunk_s=chunk_max,
+            )
         try:
-            segments, device, asr_chunks = _transcribe_in_worker(
+            segments, device, asr_chunks, asr_engine = _transcribe_in_worker(
                 wav_path, hotwords, asr_device, work_dir, report, chunks
             )
         except TranscriptionError:
-            retry_threshold = config.ASR_CHUNK_TARGET_S * 1.5
+            retry_threshold = chunk_target * 1.5
             if chunks is None and duration_s > retry_threshold:
                 report(0.12, "整段转写未成功，改为分段重试…")
-                chunks = _prepare_chunks(wav_path, duration_s, work_dir, report)
+                chunks = _prepare_chunks(
+                    wav_path,
+                    duration_s,
+                    work_dir,
+                    report,
+                    target_s=chunk_target,
+                    min_chunk_s=chunk_min,
+                    max_chunk_s=chunk_max,
+                )
                 if chunks is None:
                     raise
-                segments, device, asr_chunks = _transcribe_in_worker(
+                segments, device, asr_chunks, asr_engine = _transcribe_in_worker(
                     wav_path, hotwords, asr_device, work_dir, report, chunks
                 )
             else:
                 raise
         if asr_chunks > 1:
-            warnings.append(
-                f"音频较长，已自动分为 {asr_chunks} 段转写；发言人编号按段独立，"
-                "跨段同一说话人可能显示为不同编号。"
-            )
+            if asr_engine == "whisper":
+                warnings.append(
+                    f"音频较长，已自动分为 {asr_chunks} 段转写；Whisper 模式暂不区分说话人。"
+                )
+            else:
+                warnings.append(
+                    f"音频较长，已自动分为 {asr_chunks} 段转写；发言人编号按段独立，"
+                    "跨段同一说话人可能显示为不同编号。"
+                )
         report(0.62, f"转写完成（{device}，{asr_chunks} 段）")
 
         mapping = parse_speaker_map(speaker_map_text)
@@ -362,6 +420,7 @@ def _run_pipeline(
             content_type=resolved_type,
             content_type_label=kind_label,
             asr_chunks=asr_chunks,
+            asr_engine=asr_engine,
             warnings=warnings,
         )
 
@@ -385,6 +444,7 @@ def _run_pipeline(
                     "input": source.name,
                     "duration_s": result.duration_s,
                     "asr_device": device,
+                    "asr_engine": asr_engine,
                     "content_type": resolved_type,
                     "speakers": names,
                     "segments": [segment.to_dict() for segment in segments],
@@ -466,6 +526,7 @@ def _run_pipeline(
                     "segments": len(segments),
                     "asr_chunks": result.asr_chunks,
                     "asr_device": device,
+                    "asr_engine": asr_engine,
                     "summary_model": meta.model,
                     "summary_num_gpu": meta.num_gpu,
                     "summary_chunks": meta.chunks,

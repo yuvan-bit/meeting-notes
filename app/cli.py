@@ -7,7 +7,7 @@ from pathlib import Path
 from . import config
 from .health import run_checks
 from .pipeline import run_pipeline
-from .transcriber import Transcriber
+from .transcriber import create_transcriber
 
 
 def _progress_printer():
@@ -25,7 +25,7 @@ def _progress_printer():
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="本地会议录音转写与纪要生成（FunASR + Ollama）"
+        description="本地会议录音转写与纪要生成（Whisper/FunASR + Ollama）"
     )
     parser.add_argument("input", nargs="?", help="音频或视频文件路径")
     parser.add_argument("--hotwords", default="", help="热词，用空格分隔，例如：产品名 人名")
@@ -61,7 +61,7 @@ def main() -> int:
         return 0
 
     if args.preload:
-        transcriber = Transcriber(args.asr_device)
+        transcriber = create_transcriber(args.asr_device)
         try:
             device = transcriber.load(lambda message: print(message, flush=True))
             print(f"ASR 模型加载成功，设备：{device}")

@@ -19,6 +19,9 @@
 |---|---|---|
 | [FunASR](https://github.com/modelscope/FunASR) | 语音识别、VAD、标点、说话人分离 | MIT |
 | FunASR 模型（SeACo-Paraformer、FSMN-VAD、CT-Punc、CAM++） | 中文转写与说话人分离权重 | Apache-2.0（模型 README 声明） |
+| [faster-whisper](https://github.com/SYSTRAN/faster-whisper) | 默认语音识别引擎 | MIT |
+| [CTranslate2](https://github.com/OpenNMT/CTranslate2) | faster-whisper 推理后端 | MIT |
+| Whisper small 权重（`Systran/faster-whisper-small`） | 默认转写模型权重 | MIT（OpenAI Whisper） |
 | [ModelScope](https://github.com/modelscope/modelscope) | 模型下载与缓存 | Apache-2.0 |
 | [PyTorch](https://github.com/pytorch/pytorch) / torchaudio | 推理运行时 | BSD-3-Clause |
 | [Ollama](https://github.com/ollama/ollama) | 本地大模型推理 | MIT |
@@ -34,7 +37,7 @@
 | [tqdm](https://github.com/tqdm/tqdm) | 进度显示 | MPL-2.0 AND MIT |
 | [orjson](https://github.com/ijl/orjson) | JSON 序列化 | MPL-2.0 AND (Apache-2.0 OR MIT) |
 
-FunASR、Qwen 等模型权重不随本仓库分发，首次运行时按需下载。重新分发权重时，需同时保留对应的 Apache-2.0 许可证与 NOTICE。
+FunASR、Whisper、Qwen 等模型权重不随本仓库分发，首次运行时按需下载。重新分发权重时，需同时保留对应的许可证与 NOTICE（Whisper 权重为 MIT，FunASR/Qwen 权重为 Apache-2.0）。
 
 ### 云端控制面
 
@@ -70,7 +73,7 @@ FunASR、Qwen 等模型权重不随本仓库分发，首次运行时按需下载
 - **soxr（LGPL-2.1-or-later）**：由 FunASR → librosa 间接安装，当前同样未随仓库分发。若打包二进制，需要满足 LGPL-2.1 的替换与源码提供要求。
 - **FFmpeg（可能是 GPL）**：仅以独立进程方式调用，不链接其代码，因此不构成衍生作品。若将来随安装包分发 FFmpeg，需改用合规的 LGPL 构建，或按 GPL 要求提供完整对应源码与许可证。
 - **Apache-2.0 组件**：仓库内直接包含的 Gradle Wrapper 和 Material 图标已附 Apache-2.0 全文与 Gradle NOTICE；再发布时请保留这些文件。
-- **模型权重**：本仓库不包含任何模型权重。再发布 Qwen 或 FunASR 权重时，需保留 Apache-2.0 许可证与相关 NOTICE。
+- **模型权重**：本仓库不包含任何模型权重。再发布 Qwen 或 FunASR 权重时，需保留 Apache-2.0 许可证与相关 NOTICE；再发布 Whisper 权重时需保留 MIT 许可证。
 - **MPL-2.0 组件**（certifi、tqdm、orjson）：以未修改的依赖形式使用；若修改其源码并分发，需公开对应文件的修改。
 
 ## 完整性说明

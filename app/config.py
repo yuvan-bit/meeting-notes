@@ -42,6 +42,18 @@ ASR_MODEL = os.environ.get("MEETING_ASR_MODEL", "paraformer-zh")
 VAD_MODEL = os.environ.get("MEETING_VAD_MODEL", "fsmn-vad")
 PUNC_MODEL = os.environ.get("MEETING_PUNC_MODEL", "ct-punc")
 SPK_MODEL = os.environ.get("MEETING_SPK_MODEL", "cam++")
+ASR_ENGINE = os.environ.get("MEETING_ASR_ENGINE", "funasr").strip().lower()
+WHISPER_MODEL = os.environ.get(
+    "MEETING_WHISPER_MODEL",
+    str(MODEL_DIR / "faster-whisper-small"),
+)
+WHISPER_LANGUAGE = os.environ.get("MEETING_WHISPER_LANGUAGE", "zh").strip().lower()
+WHISPER_BEAM_SIZE = max(1, int(os.environ.get("MEETING_WHISPER_BEAM_SIZE", "5")))
+WHISPER_VRAM_MIN_GB = max(0.5, float(os.environ.get("MEETING_WHISPER_VRAM_MIN_GB", "2.5")))
+WHISPER_CHUNK_THRESHOLD_S = max(60, int(os.environ.get("MEETING_WHISPER_CHUNK_THRESHOLD_S", "600")))
+WHISPER_CHUNK_TARGET_S = max(60, int(os.environ.get("MEETING_WHISPER_CHUNK_TARGET_S", "600")))
+WHISPER_CHUNK_MIN_S = max(30, int(os.environ.get("MEETING_WHISPER_CHUNK_MIN_S", "300")))
+WHISPER_CHUNK_MAX_S = max(60, int(os.environ.get("MEETING_WHISPER_CHUNK_MAX_S", "900")))
 ASR_DEVICE = os.environ.get("MEETING_ASR_DEVICE", "auto").lower()
 
 # 超过阈值的长音频按停顿位置自动切段，避免单次加载过大。

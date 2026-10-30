@@ -94,6 +94,8 @@ def choose_device(preferred: str = "auto") -> str:
 
 
 class Transcriber:
+    engine_name = "funasr"
+
     def __init__(self, device: str = "auto"):
         self.requested_device = device
         self.device: str | None = None
@@ -206,3 +208,16 @@ class Transcriber:
     def release(self) -> None:
         self.model = None
         free_vram()
+
+
+def create_transcriber(device: str = "auto"):
+    """按配置创建 ASR 引擎；Whisper 不可用时回退 FunASR。"""
+
+    if config.ASR_ENGINE == "whisper":
+        try:
+            from .whisper_transcriber import WhisperTranscriber
+
+            return WhisperTranscriber(device)
+        except Exception as exc:
+            print(f"Whisper 初始化失败，改用 FunASR：{exc}", flush=True)
+    return Transcriber(device)
