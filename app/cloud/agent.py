@@ -114,6 +114,18 @@ def _move_to_orphan(folder: Path, reason: str) -> Path:
     return target
 
 
+def _replace_dir_with_retry(source: Path, target: Path, attempts: int = 5) -> None:
+    # Windows 索引或杀毒软件可能短暂占用刚写入的目录。
+    for attempt in range(attempts):
+        try:
+            source.replace(target)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.1)
+
+
 def save_outbox(job_id: str, recording_id: str, result: JobResult) -> Path:
     final_dir = OUTBOX_DIR / job_id
     if final_dir.exists():
@@ -144,7 +156,7 @@ def save_outbox(job_id: str, recording_id: str, result: JobResult) -> Path:
             json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
         )
         final_dir.parent.mkdir(parents=True, exist_ok=True)
-        tmp_dir.replace(final_dir)
+        _replace_dir_with_retry(tmp_dir, final_dir)
         return final_dir
     except Exception:
         shutil.rmtree(tmp_dir, ignore_errors=True)
