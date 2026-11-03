@@ -10,7 +10,7 @@
 
 - **安卓 App**：录音、暂停/续录、分片上传、浏览笔记、应用内更新。
 - **云控制面**：FastAPI + SQLite，负责配对、任务队列、音频中转、笔记存储和应用更新。只部署在 Tailscale 内，不开放公网 HTTP 端口。
-- **PC 空闲代理**：Windows 计划任务每 2 分钟检查一次；联网时把未转写音频预取到本地队列，用户空闲满 10 分钟、接电源、CPU/GPU 低负载时离线转写，恢复联网后自动回传。断网期间仍可继续处理已预取的音频。
+- **PC 空闲代理**：服务器有新音频时通过常驻长连接立即通知电脑；另有 30 分钟定时拉取兜底。空闲满 10 分钟、接电源、CPU/GPU 低负载且有本地任务时才启动 Ollama，任务结束释放；恢复联网后自动回传，断网期间仍可继续处理已预取的音频。
 - **PC 工作台**：Gradio 界面，支持本机上传处理、资料库浏览、一键把本地纪要同步到手机。
 
 数据默认留在本机。服务器音频最多保留 5GB / 30 天，笔记和转写稿永久保留。
@@ -150,6 +150,8 @@ Android 录音 ──分片上传──▶ FastAPI 控制面（SQLite + 文件�
 
 ### 5.5 PC 代理可靠性（2026-10-26）
 
+> 2026-10-30 起已移除 `OllamaKeepAlive` 和通知常驻监听，改为 Ollama 按需启动、仅保留定时拉取任务，见 5.14。
+
 夜间任务失败的根因不是电脑没开，而是：
 
 - 前两次下载音频时，旧版整文件流在 1MB 处停顿，触发 120 秒读超时；
@@ -186,6 +188,8 @@ Android 录音 ──分片上传──▶ FastAPI 控制面（SQLite + 文件�
 - 当前按**单 PC 代理**设计：预取不占租约，多个 PC 同时预取同一任务会重复计算；回传按 job_id 幂等，但不要同时运行多个代理实例。
 
 ### 5.7 服务器推送通知（2026-10-28）
+
+> 2026-10-30 起客户端不再常驻监听，只保留 30 分钟定时拉取；服务器推送接口仍在，但默认不使用，见 5.14。
 
 为了避免电脑每 2 分钟查询一次队列，新增服务器到电脑的推送：
 
@@ -323,8 +327,35 @@ Android 录音 ──分片上传──▶ FastAPI 控制面（SQLite + 文件�
 
 稳定性补充：`app/cloud/agent.py` 的 outbox 目录重命名增加了 5 次、每次 100ms 的 `PermissionError` 重试，避免 Windows 索引/杀毒软件短暂占用导致本地结果被误判为失败。全量测试连跑两次均为 **58 passed**。
 
-## 6. 常用命令
+### 5.13 标题回退为 audio 的修复（2026-10-30）
 
+- 现象：5 条长录音的 `minutes.md` 有内容，但摘要模型没有按模板输出，`extract_section` 找不到 `## 课程主题`，`topic` 回退到源文件名 `audio`；手机端优先展示 `note.topic`，所以也显示 audio。
+- 修复：`app/library.py` 新增 `derive_topic()` / `derive_summary()` / `is_generic_topic()`；支持多级标题、文档标题冒号后缀、正文里的“关于…的课程/会议”描述、分段标题（优先含“核心/重点”），并跳过“这是一份…”等模型自述；兜底用转写正文，不再用 audio/录音类文件名。`app/pipeline.py` 改用新函数。
+- 历史修复：5 条本地条目已重新推导主题、更新 `meta.topic`/`summary` 并重命名目录，`index.json` 已重建；本地不再有 audio 标题。
+- 服务端：新增 `PATCH /api/v1/notes/{job_id}`（PC 权限，更新 notes 表和 `meta.json`）和 `CloudClient.update_note()`；测试覆盖 PC 更新、手机拒绝、404。已通过 SSH harness 部署到服务器并回填 5 条旧笔记，服务器上不再有 `audio` 主题；部署备份在 `/tmp/meeting-notes-backup-20261030-171653`，Koishi/NapCat 保持 active。
+- 稳定性：prefetch 和 outbox 的目录重命名都走同一套 `PermissionError` 重试，修掉 Windows 索引/杀毒软件导致的偶发 `empty` 失败。
+- 测试：`pytest server/tests tests -q` → **68 passed**（连跑两次）。
+
+### 5.14 仅保留定时拉取，Ollama 按需启动（2026-10-30）
+
+> 2026-10-30 18:03 已恢复客户端推送监听，见 5.15；Ollama 按需启动、不保活的策略保留。
+
+- 计划任务只保留 `MeetingNotesCloudAgent`（登录时 + 每 30 分钟执行 `run --once`），负责拉取服务器未转写音频。`MeetingNotesNotifyListener`、`OllamaKeepAlive` 已从安装脚本移除，本机也已卸载；`app/notify_listener.py`、`tools/ollama-keepalive.vbs` 已删除。服务器推送接口保留，但客户端不再常驻监听。
+- `CloudAgent.tick` 现在先检查空闲和 `next_local_job()`；只有确实有待转写任务时才调用 `ensure_ollama()`，不会再因为“空闲但没任务”而启动 Ollama。
+- 任务开始前记录 Ollama 是否已在运行；如果由代理启动，任务结束且 `/api/ps` 没有加载中的模型时调用 `stop_ollama()` 释放内存。用户本来就在运行的 Ollama 不会被停止。
+- `ensure_ollama()` 不再触发保活计划任务，直接启动本机 Ollama，等待时间放宽到 45 秒。
+- 本机 Ollama 的开机启动快捷方式已移到 `%LOCALAPPDATA%\MeetingNotes\Ollama-startup.lnk.bak`，Ollama 当前已停止。
+- 注意：本机 Ollama 刚自动升级到 0.40.13，受限进程下启动时出现 `manifests-v2: Access is denied` 并返回 500，自动启停没能在这台机器上完整跑通；启动入口沿用原来的 `ensure_ollama`，需下一次真实任务观察 `agent.log`。若仍失败，再单独处理 Ollama 数据目录权限。
+- 测试：`pytest server/tests tests -q` → **69 passed**。
+
+### 5.15 恢复客户端推送监听（2026-10-30）
+
+- 从上一版提交恢复 `app/notify_listener.py`；安装脚本重新注册 `MeetingNotesNotifyListener`（登录启动、长连接），同时保留 `MeetingNotesCloudAgent` 每 30 分钟拉取兜底。
+- `OllamaKeepAlive` 仍不恢复：只有代理确认空闲且本地有任务时才启动 Ollama，任务结束释放。
+- 本机已重装任务：`MeetingNotesCloudAgent` Ready、`MeetingNotesNotifyListener` Running；`data/cloud/notify.log` 显示 18:03:44 连接成功并收到一次通知，触发代理后因用户仍在操作，未领取任务，也未启动 Ollama。
+- 测试：`pytest server/tests tests -q` → **69 passed**。
+
+## 6. 常用命令
 ### 测试
 
 ```powershell
@@ -335,7 +366,7 @@ Android 录音 ──分片上传──▶ FastAPI 控制面（SQLite + 文件�
 .venv\Scripts\python.exe -m pytest tests -q
 ```
 
-最近一次结果（2026-10-30）：服务端 + PC 端共 **58 项通过**。
+最近一次结果（2026-10-30）：服务端 + PC 端共 **69 项通过**。
 
 ### 本机
 
@@ -462,8 +493,8 @@ sudo -u meeting env MEETING_DATA_DIR=/var/lib/meeting-notes \
 - **隐私**：不要把真实会议标题、纪要正文、本机绝对路径写进公开文档、宣传片或提交信息。
 - **应用更新**：Android 必须继续使用现有稳定签名；发布前核对 `versionCode` 严格递增。
 - **资源限制**：服务器 2C2G，`meeting-notes.service` 内存上限 300MB；线上分片大小 1MB（`MEETING_CHUNK_MB=1`）。不要随意加大并发或分片，先看内存和磁盘。
-- **Ollama 保活**：不要删除 `OllamaKeepAlive` 计划任务。摘要依赖本机 Ollama；代理转写前会检查，缺失时保留本地队列而不是把任务打成 failed。
-- **通知监听**：`MeetingNotesNotifyListener` 是登录常驻的长连接监听（约 28MB、无 GPU）。它不轮询任务队列；不要改成每几秒查询。`MeetingNotesCloudAgent` 的 30 分钟任务只是兜底，不要改回 2 分钟。
+- **拉取与通知**：保留 `MeetingNotesCloudAgent`（默认 30 分钟拉取兜底）和 `MeetingNotesNotifyListener`（登录后长连接）。不要恢复 `OllamaKeepAlive`；Ollama 只在确认有空闲条件且本地确实有待转写任务后启动，任务结束且没有加载中的模型时自动停止。
+- **Ollama 生命周期**：不要再注册 Ollama 开机自启或 5 分钟保活。
 - **推送语义**：服务器在 `complete_recording` 生成 job 后调用 `bump()`；监听器触发一次代理，代理仍按预取/空闲/回传流程工作。PC 没有开放入站端口。
 - **单 PC 代理**：预取不占服务器租约，当前只应运行一个 PC 代理实例。不要在多台机器同时启用预取，否则会重复下载和计算；结果回传按 job_id 幂等，但不会自动去重计算。
 - **离线结果**：服务端允许 PC 对 `queued` 任务直接回传结果，不消耗 attempts；这是离线转写的关键路径，不要收紧成必须持有租约。
@@ -478,7 +509,7 @@ sudo -u meeting env MEETING_DATA_DIR=/var/lib/meeting-notes \
 [x] 长音频任务在 Ollama 和 ffmpeg/ffprobe 可用时能完成下载、转写和摘要；24.8 分钟课程录音已跑通并回传
 [x] 缺少 ffmpeg/ffprobe 时本地任务保留在 prefetch，不会因连续失败被移入 orphan
 [x] Android `assembleRelease`、`testReleaseUnitTest` 通过；`lintRelease` 0 errors（4 warnings）
-[x] 服务端 + PC 端 58 项测试通过（2026-10-30）
+[x] 服务端 + PC 端 69 项测试通过（2026-10-30）
 [x] 04:35 时剩余的 5 个长录音已于 05:32–07:45 全部转写并回传；09:20 本机 prefetch/outbox/orphaned 均为空
 [x] Whisper 模型本地加载（cuda/float16），13.5 秒 TTS 转写成功
 [x] 1494 秒音频按 600/900 秒阈值切成 2 段，时间轴合并正确
@@ -488,7 +519,9 @@ sudo -u meeting env MEETING_DATA_DIR=/var/lib/meeting-notes \
 [x] 默认 ASR 已切回 FunASR；Whisper 仅通过 `MEETING_ASR_ENGINE=whisper` 启用
 [ ] 真实长会议跑完 Whisper（可选引擎）→ Ollama 纪要 → 回传全链路
 [ ] 服务器 `/health` 队列与笔记数复核（2026-10-30 09:20 Tailscale 握手超时）
-[x] OllamaKeepAlive 任务每 5 分钟检查，Ollama 停止后能自动拉起
+[x] 计划任务为 `MeetingNotesCloudAgent` + `MeetingNotesNotifyListener`；`OllamaKeepAlive` 已移除
+[x] `notify.log` 显示长连接建立并能在收到通知后触发代理
+[ ] Ollama 自动启停需在真实任务中验证（当前受限环境启动 Ollama 报 manifests-v2 权限错误）
 [x] `ollama show qwen3.5:4b` / `qwen3.5:9b` 可加载，`/api/chat` 能返回内容（manifest 已修）
 [x] 4 个 FunASR 模型全部命中本地缓存，`unresolved_models()` 为空（断网可转写）
 [x] 100 分钟录音分段转写（7 段）通过；9813 字逐字稿 map-reduce 摘要（3 段）通过

@@ -68,7 +68,7 @@ Restart=always
 
 ### PC 代理
 
-- 由 Windows 计划任务每 30 分钟执行一次 `python -m app.cloud_agent run --once` 作为兜底；登录后另有 `app.notify_listener` 常驻，保持一条 `/api/v1/agent/notifications` 长连接。服务器收到新音频后通过长连接立即唤醒 PC，不要求 PC 高频轮询。
+- 由 Windows 计划任务每 30 分钟执行一次 `python -m app.cloud_agent run --once` 拉取未转写音频；登录后另有 `app.notify_listener` 常驻，保持 `/api/v1/agent/notifications` 长连接，服务器收到新音频时立即唤醒 PC。只有判定空闲且本地确实有任务时才启动 Ollama，任务结束后释放。
 - 复用 `app.pipeline.run_pipeline`；与本地 UI 共用处理锁，避免同时抢 GPU。
 - 空闲判定：用户无输入 ≥10 分钟、CPU ≤25%、GPU ≤30%（检测可用时）、接通电源、无本地任务。
 - 任务开始后阻止系统睡眠；完成/失败后释放。
@@ -132,6 +132,7 @@ Restart=always
 | GET | `/recordings/{id}/audio` | 播放/下载；已清理返回 410 |
 | GET | `/notes` | `content_type`、`q`、`limit`、`offset` |
 | GET | `/notes/{job_id}` | 详情 + `minutes_markdown` + 文件列表 |
+| PATCH | `/notes/{job_id}` | PC 更新 `{topic, summary}`，同步写回 `meta.json` |
 | GET | `/notes/{job_id}/files/{name}` | 下载白名单文件 |
 | POST | `/notes/{job_id}/pin` | `{pinned: bool}`，置顶保护音频 |
 

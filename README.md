@@ -13,7 +13,7 @@
 - **本机工作台**：Gradio 界面浏览资料库、上传处理、查看进度。
 - **托盘客户端**：常驻内存约 40MB；关闭工作台窗口即释放 WebUI 与浏览器窗口，再次启动只重开窗口。
 - **安卓 App**：录音/暂停/续录、前台上传与并发分片断点续传、笔记本地缓存秒开、笔记列表与搜索、Markdown 预览、附件下载、应用内检查更新。
-- **空闲代理**：服务器有新音频时通过长连接立即通知电脑；电脑常驻一个轻量监听（约 28MB，无 GPU），联网时预取未转写音频到本地队列（默认最多 2 个），空闲满 10 分钟、接电源、CPU/GPU 低负载时离线转写，联网后自动回传。另有 30 分钟兜底检查，断网期间仍可继续使用已预取的音频。
+- **空闲代理**：服务器有新音频时通过长连接立即通知电脑；电脑常驻一个轻量监听（约 28MB，无 GPU），联网时预取未转写音频到本地队列，空闲满 10 分钟、接电源、CPU/GPU 低负载时离线转写，联网后自动回传。另有 30 分钟定时拉取兜底；Ollama 只在确定开始处理任务时启动，任务结束释放。
 - **保留策略**：服务器音频最多 5GB、最多 30 天；笔记和转写稿永久保留，置顶记录不自动清理。
 
 ## 架构
@@ -94,7 +94,7 @@ huggingface-cli download Systran/faster-whisper-small --local-dir models\faster-
 - `start_client.bat`：启动托盘客户端，并打开工作台；关闭工作台窗口后托盘继续运行。
 - `start_agent.bat`：前台运行云代理，便于调试。
 
-Ollama 不在客户端启动时强制拉起；生成纪要时会自动尝试启动，摘要完成后卸载模型。若希望进一步降低待机内存，可以关闭 Ollama 的开机自启。
+Ollama 不在客户端启动时拉起；空闲代理确认有任务后才启动 Ollama，摘要完成后卸载模型，任务结束且由代理启动时停止。Ollama 的开机启动默认已关闭。
 
 ## 云端部署
 
@@ -152,11 +152,12 @@ sudo -u meeting .venv/bin/python -m server.cli pair-code --role pc
 powershell -ExecutionPolicy Bypass -File tools\install_agent_task.ps1
 ```
 
-安装脚本会注册三个计划任务：
+安装脚本注册两个计划任务：
 
-- `MeetingNotesCloudAgent`：每 30 分钟兜底执行一次 `app.cloud_agent run --once`；
-- `MeetingNotesNotifyListener`：登录后常驻，保持一条服务器长连接；服务器收到新音频时立即回复并触发代理，电脑不再每 2 分钟查询队列；
-- `OllamaKeepAlive`：每 5 分钟检查 Ollama，缺失时自动拉起。
+- `MeetingNotesCloudAgent`：每 30 分钟执行一次 `app.cloud_agent run --once`，拉取服务器未转写音频；只有判定可以开始任务且本地确实有音频时才启动 Ollama，任务结束后释放。
+- `MeetingNotesNotifyListener`：登录后常驻，保持一条服务器长连接；服务器收到新音频时立即触发一次代理。
+
+旧的 `OllamaKeepAlive` 会在安装或卸载脚本运行时自动移除。Ollama 不再开机自启，也不再每 5 分钟保活。
 
 卸载任务：
 
