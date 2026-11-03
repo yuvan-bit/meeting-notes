@@ -149,3 +149,65 @@ def test_imports_are_scoped_per_device(client: TestClient, settings: Settings) -
 
     listing = client.get("/api/v1/notes", headers=auth(phone["token"]))
     assert listing.json()["total"] == 2
+
+
+def test_pc_can_update_note_topic_and_summary(
+    client: TestClient, settings: Settings
+) -> None:
+    phone = pair(client, settings, "phone")
+    pc = pair(client, settings, "pc")
+    imported = import_note(
+        client,
+        pc["token"],
+        extra_files=[
+            (
+                "meta.json",
+                b'{"topic": "\\u65e7\\u4e3b\\u9898", "summary": "\\u65e7\\u6458\\u8981"}',
+                "application/json",
+            ),
+            ("transcript.md", b"# transcript\n", "text/markdown"),
+        ],
+    )
+    assert imported.status_code == 201
+    job_id = imported.json()["job_id"]
+
+    response = client.patch(
+        f"/api/v1/notes/{job_id}",
+        json={"topic": "网络安全案例", "summary": "整理了网络安全与防诈骗要点。"},
+        headers=auth(pc["token"]),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["topic"] == "网络安全案例"
+
+    listing = client.get("/api/v1/notes", headers=auth(phone["token"]))
+    item = listing.json()["items"][0]
+    assert item["topic"] == "网络安全案例"
+    assert item["summary"] == "整理了网络安全与防诈骗要点。"
+
+    detail = client.get(f"/api/v1/notes/{job_id}", headers=auth(phone["token"]))
+    assert detail.json()["meta"]["topic"] == "网络安全案例"
+    assert detail.json()["meta"]["summary"] == "整理了网络安全与防诈骗要点。"
+
+
+def test_phone_cannot_update_note(client: TestClient, settings: Settings) -> None:
+    phone = pair(client, settings, "phone")
+    pc = pair(client, settings, "pc")
+    imported = import_note(client, pc["token"])
+    job_id = imported.json()["job_id"]
+
+    response = client.patch(
+        f"/api/v1/notes/{job_id}",
+        json={"topic": "新主题", "summary": ""},
+        headers=auth(phone["token"]),
+    )
+    assert response.status_code == 403
+
+
+def test_update_missing_note_returns_404(client: TestClient, settings: Settings) -> None:
+    pc = pair(client, settings, "pc")
+    response = client.patch(
+        "/api/v1/notes/job_missing",
+        json={"topic": "新主题", "summary": ""},
+        headers=auth(pc["token"]),
+    )
+    assert response.status_code == 404

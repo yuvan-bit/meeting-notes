@@ -14,7 +14,7 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from ..config import Settings
 from ..deps import get_db, get_settings, require_device, require_pc
-from ..schemas import PinRequest
+from ..schemas import NoteUpdate, PinRequest
 from ..storage import RESULT_FILE_NAMES, note_file_path, notes_rel_dir
 from ..utils import iso, json_loads, new_id, parse_iso, utcnow
 
@@ -150,6 +150,51 @@ def note_detail(
     detail["meta"] = meta
     detail["files"] = file_items
     return detail
+
+
+@router.patch("/notes/{job_id}")
+def update_note_metadata(
+    job_id: str,
+    payload: NoteUpdate,
+    device: dict = Depends(require_pc),
+    db: sqlite3.Connection = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+):
+    row = db.execute(
+        "SELECT id, dir_rel FROM notes WHERE job_id=?", (job_id,)
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="笔记不存在")
+
+    now = iso()
+    with db:
+        db.execute(
+            "UPDATE notes SET topic=?, summary=?, updated_at=? WHERE job_id=?",
+            (payload.topic, payload.summary[:500], now, job_id),
+        )
+
+    meta_path = settings.notes_dir / row["dir_rel"] / "meta.json"
+    if meta_path.is_file():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            if isinstance(meta, dict):
+                meta["topic"] = payload.topic
+                meta["summary"] = payload.summary[:500]
+                temp = meta_path.with_suffix(".json.tmp")
+                temp.write_text(
+                    json.dumps(meta, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+                temp.replace(meta_path)
+        except (OSError, ValueError):
+            pass
+
+    return {
+        "job_id": job_id,
+        "topic": payload.topic,
+        "summary": payload.summary[:500],
+        "updated_at": now,
+    }
 
 
 @router.get("/notes/{job_id}/files/{name}")

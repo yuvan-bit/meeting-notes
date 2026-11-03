@@ -18,8 +18,9 @@ from .asr_chunking import AudioChunk, detect_silences, plan_boundaries, split_wa
 from .locks import processing_lock
 from .library import (
     create_entry_dir,
+    derive_summary,
+    derive_topic,
     detect_content_type,
-    extract_section,
     rebuild_index,
     type_label,
 )
@@ -252,13 +253,6 @@ def _prepare_chunks(
     return chunks
 
 
-def _library_topic(minutes: str, content_type: str, fallback: str) -> str:
-    keywords = ("课程主题", "课程名称", "课题") if content_type == "course" else ("会议主题", "议题")
-    topic = extract_section(minutes, keywords) or extract_section(minutes, ("主题",))
-    topic = (topic or fallback).strip()
-    return topic[:120] or fallback
-
-
 def run_pipeline(
     input_path: str | Path,
     hotwords: str = "",
@@ -468,11 +462,13 @@ def _run_pipeline(
             summarizer.unload()
 
         created_at = datetime.now().replace(microsecond=0)
-        topic = _library_topic(minutes, resolved_type, source.stem)
-        one_line = (
-            extract_section(minutes, ("一句话摘要", "一句话概括"))
-            or extract_section(minutes, ("摘要", "概括"))
-        )[:240]
+        transcript_fallback = "".join(segment.text for segment in segments)[:120]
+        topic = derive_topic(
+            minutes,
+            resolved_type,
+            fallbacks=(source.stem, transcript_fallback),
+        )
+        one_line = derive_summary(minutes)
 
         report(0.95, "归档到资料库…")
         entry_dir = create_entry_dir(created_at, resolved_type, topic)

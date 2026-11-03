@@ -53,5 +53,23 @@ class PinRequest(BaseModel):
     pinned: bool
 
 
+class NoteUpdate(BaseModel):
+    topic: str = Field(min_length=1, max_length=200)
+    summary: str = Field(default="", max_length=500)
+
+    @field_validator("topic")
+    @classmethod
+    def strip_topic(cls, value: str) -> str:
+        value = " ".join(value.split())
+        if not value:
+            raise ValueError("主题不能为空")
+        return value
+
+    @field_validator("summary")
+    @classmethod
+    def strip_summary(cls, value: str) -> str:
+        return " ".join(value.split())
+
+
 class FailRequest(BaseModel):
     error: str = Field(default="", max_length=2000)

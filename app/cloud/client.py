@@ -237,6 +237,17 @@ class CloudClient:
         _raise_for(response)
         return response.json()
 
+    def update_note(self, job_id: str, topic: str, summary: str = "") -> dict:
+        try:
+            response = self._client.patch(
+                f"/api/v1/notes/{job_id}",
+                json={"topic": topic, "summary": summary},
+            )
+        except httpx.HTTPError as exc:
+            raise CloudError(f"更新笔记标题失败：{exc}") from exc
+        _raise_for(response)
+        return response.json()
+
     def import_note(self, payload: dict, paths: list[Path]) -> dict:
         files = []
         with ExitStack() as stack:
