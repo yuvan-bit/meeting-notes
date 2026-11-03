@@ -176,6 +176,8 @@ def _agent(tmp_path: Path, monkeypatch, base_url: str, pc_id: str, pc_token: str
         target.mkdir()
         monkeypatch.setattr(agent_module, name, target)
     monkeypatch.setattr(agent_module, "ensure_ollama", lambda: True)
+    monkeypatch.setattr(agent_module, "ollama_running", lambda: True)
+    monkeypatch.setattr(agent_module, "stop_ollama", lambda: False)
     credentials = AgentCredentials(
         server_url=base_url,
         device_id=pc_id,
@@ -197,6 +199,25 @@ def _agent(tmp_path: Path, monkeypatch, base_url: str, pc_id: str, pc_token: str
     from app.cloud.agent import CloudAgent
 
     return CloudAgent(credentials, settings, pipeline=pipeline)
+
+
+def test_agent_does_not_start_ollama_without_local_job(
+    devices, tmp_path: Path, monkeypatch
+) -> None:
+    settings, base_url, phone_id, phone_token, pc_id, pc_token = devices
+    pipeline = _fake_pipeline_factory(tmp_path, AUDIO_DATA)
+    agent = _agent(tmp_path, monkeypatch, base_url, pc_id, pc_token, pipeline)
+    calls = []
+    monkeypatch.setattr(agent, "prefetch_jobs", lambda: 0)
+    monkeypatch.setattr(agent, "next_local_job", lambda: None)
+    monkeypatch.setattr(
+        agent_module, "ensure_ollama", lambda: calls.append("start") or True
+    )
+    try:
+        assert agent.tick(force=True) == "empty"
+    finally:
+        agent.close()
+    assert calls == []
 
 
 def test_agent_full_cycle_over_http(devices, tmp_path: Path, monkeypatch) -> None:

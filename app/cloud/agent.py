@@ -22,7 +22,7 @@ from .config import (
     AgentSettings,
 )
 from .idle import IdleStatus, evaluate_idle
-from .ollama import ensure_ollama
+from .ollama import ensure_ollama, ollama_running, stop_ollama
 from .store import AgentCredentials
 
 logger = logging.getLogger("cloud_agent")
@@ -196,14 +196,19 @@ class CloudAgent:
         if not status.ready:
             logger.info("暂不领取任务：%s", "；".join(status.reasons))
             return "idle"
-        if not ensure_ollama():
-            logger.warning("Ollama 未运行，暂不转写")
-            return "idle"
         folder = self.next_local_job()
         if folder is None:
             logger.info("本地没有待转写音频")
             return "empty"
-        self.process_local_job(folder)
+        was_running = ollama_running()
+        if not ensure_ollama():
+            logger.warning("Ollama 未运行，暂不转写")
+            return "idle"
+        try:
+            self.process_local_job(folder)
+        finally:
+            if not was_running:
+                stop_ollama()
         return "processed"
 
     def flush_outbox(self) -> int:
@@ -320,7 +325,7 @@ class CloudAgent:
             )
             if target.exists():
                 shutil.rmtree(target, ignore_errors=True)
-            temp.replace(target)
+            _replace_dir_with_retry(temp, target)
         except Exception:
             shutil.rmtree(temp, ignore_errors=True)
             raise

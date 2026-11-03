@@ -12,7 +12,7 @@ import httpx
 logger = logging.getLogger("cloud_agent")
 
 OLLAMA_TAGS_URL = "http://127.0.0.1:11434/api/tags"
-KEEPALIVE_TASK = "OllamaKeepAlive"
+OLLAMA_PS_URL = "http://127.0.0.1:11434/api/ps"
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -22,6 +22,10 @@ def _reachable(timeout: float = 2.0) -> bool:
         return response.is_success
     except httpx.HTTPError:
         return False
+
+
+def ollama_running() -> bool:
+    return _reachable()
 
 
 def _launch_candidates():
@@ -71,23 +75,35 @@ def _wait_ready(seconds: float) -> bool:
     return False
 
 
-def _run_keepalive_task() -> bool:
-    if os.name != "nt":
+def _has_loaded_models() -> bool:
+    try:
+        response = httpx.get(OLLAMA_PS_URL, timeout=2)
+        if not response.is_success:
+            return True
+        payload = response.json()
+        return bool(payload.get("models"))
+    except (httpx.HTTPError, ValueError):
+        return True
+
+
+def stop_ollama() -> bool:
+    """只有当前没有加载中的模型时才停止 Ollama。"""
+    if os.name != "nt" or not _reachable():
+        return False
+    if _has_loaded_models():
+        logger.warning("Ollama 仍有模型占用，暂不停止")
         return False
     try:
-        query = subprocess.run(
-            ["schtasks", "/query", "/tn", KEEPALIVE_TASK],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=10,
-            creationflags=CREATE_NO_WINDOW,
-            check=False,
-        )
-        if query.returncode != 0:
-            return False
         subprocess.run(
-            ["schtasks", "/run", "/tn", KEEPALIVE_TASK],
+            [
+                "powershell",
+                "-NoProfile",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                "Get-Process -Name 'ollama*' -ErrorAction SilentlyContinue | "
+                "ForEach-Object { try { $_.Kill() } catch {} }",
+            ],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -95,22 +111,21 @@ def _run_keepalive_task() -> bool:
             creationflags=CREATE_NO_WINDOW,
             check=False,
         )
-        return True
     except (OSError, subprocess.TimeoutExpired) as exc:
-        logger.warning("调用 Ollama 保活任务失败：%s", exc)
+        logger.warning("停止 Ollama 失败：%s", exc)
         return False
+    for _ in range(10):
+        if not _reachable(1.0):
+            logger.info("任务结束，已停止 Ollama 释放内存")
+            return True
+        time.sleep(0.5)
+    return False
 
 
-def ensure_ollama(wait_seconds: float = 20.0) -> bool:
+def ensure_ollama(wait_seconds: float = 45.0) -> bool:
     """确保本机 Ollama 正在监听；不在时尝试拉起并等待就绪。"""
     if _reachable():
         return True
-
-    if _run_keepalive_task():
-        if _wait_ready(wait_seconds):
-            logger.info("已通过计划任务启动 Ollama")
-            return True
-        logger.warning("Ollama 保活任务运行后仍未就绪")
 
     for path, args in _launch_candidates():
         if not path.is_file():
