@@ -9,6 +9,8 @@ data class PairResponse(
     @SerialName("device_id") val deviceId: String,
     val token: String,
     val role: String,
+    @SerialName("device_kind") val deviceKind: String = "main",
+    @SerialName("digest_enabled") val digestEnabled: Boolean = true,
 )
 
 @Serializable
@@ -17,6 +19,9 @@ data class MeResponse(
     val name: String,
     val role: String,
     @SerialName("created_at") val createdAt: String = "",
+    @SerialName("device_kind") val deviceKind: String = "main",
+    @SerialName("digest_enabled") val digestEnabled: Boolean = true,
+    @SerialName("capture_enabled") val captureEnabled: Boolean = true,
 )
 
 @Serializable
@@ -126,6 +131,7 @@ data class PairRequest(
     val code: String,
     @SerialName("device_name") val deviceName: String,
     val role: String = "phone",
+    @SerialName("device_kind") val deviceKind: String? = null,
 )
 
 @Serializable

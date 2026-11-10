@@ -46,7 +46,11 @@ import com.meetingnotes.app.data.MeResponse
 import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsScreen(onUnpaired: () -> Unit) {
+fun SettingsScreen(
+    onUnpaired: () -> Unit,
+    onOpenCapture: () -> Unit = {},
+    onOpenDiagnostics: () -> Unit = {},
+) {
     val context = LocalContext.current
     val container = (context.applicationContext as MeetingApp).container
     val updateState by container.updates.state.collectAsState()
@@ -277,6 +281,29 @@ fun SettingsScreen(onUnpaired: () -> Unit) {
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    Text("聊天待办", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "从微信/企业微信通知或手动转发中提取待办；白名单、采集状态和诊断都在这里。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onOpenCapture) { Text("采集设置") }
+                        OutlinedButton(onClick = onOpenDiagnostics) { Text("采集诊断") }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text("工作方式", style = MaterialTheme.typography.titleMedium)
                     Text(
                         "手机只负责录音和上传。家中电脑在长时间空闲时自动从服务器领取任务，用本地 FunASR 转写、Ollama 生成纪要，再把结果回传。",
@@ -341,6 +368,9 @@ fun SettingsScreen(onUnpaired: () -> Unit) {
                     confirmUnpair = false
                     container.settings.clearPairing()
                     container.noteCache.clear()
+                    container.captureBuffer.clear()
+                    container.chatSources.clear()
+                    container.todoStore.clear()
                     onUnpaired()
                 }) {
                     Text("解除", color = MaterialTheme.colorScheme.error)

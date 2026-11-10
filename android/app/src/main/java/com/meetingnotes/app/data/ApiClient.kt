@@ -3,8 +3,17 @@ package com.meetingnotes.app.data
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import com.meetingnotes.app.data.chat.ChatBatchRequest
+import com.meetingnotes.app.data.chat.ChatBatchResponse
+import com.meetingnotes.app.data.chat.ChatBatchStatus
+import com.meetingnotes.app.data.chat.ChatSourceCreate
+import com.meetingnotes.app.data.chat.ChatSourceItem
+import com.meetingnotes.app.data.chat.ChatSourceList
+import com.meetingnotes.app.data.chat.DeviceHealthList
+import com.meetingnotes.app.data.chat.DeviceHealthReport
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import okhttp3.Call
@@ -53,11 +62,20 @@ class ApiClient(private val settings: SettingsStore) {
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val binaryMedia = "application/octet-stream".toMediaType()
 
-    suspend fun pair(serverUrl: String, code: String, deviceName: String): PairResponse {
+    suspend fun pair(
+        serverUrl: String,
+        code: String,
+        deviceName: String,
+        deviceKind: String? = null,
+    ): PairResponse {
         val url = SettingsStore.normalizeUrl(serverUrl)
         NetworkPolicy.validate(url)?.let { throw ApiException(it) }
         val payload = json.encodeToString(
-            PairRequest(code = code.trim().uppercase(), deviceName = deviceName.trim())
+            PairRequest(
+                code = code.trim().uppercase(),
+                deviceName = deviceName.trim(),
+                deviceKind = deviceKind,
+            )
         )
         val request = Request.Builder()
             .url("$url/api/v1/pair")
@@ -90,6 +108,103 @@ class ApiClient(private val settings: SettingsStore) {
 
     suspend fun noteDetail(jobId: String): NoteDetail =
         json.decodeFromString(request("/api/v1/notes/$jobId"))
+
+    suspend fun listChatSources(): List<ChatSourceItem> =
+        json.decodeFromString<ChatSourceList>(request("/api/v1/chat/sources")).items
+
+    suspend fun createChatSource(payload: ChatSourceCreate): ChatSourceItem =
+        json.decodeFromString(
+            request(
+                "/api/v1/chat/sources",
+                method = "POST",
+                body = json.encodeToString(payload),
+            )
+        )
+
+    suspend fun uploadChatBatch(payload: ChatBatchRequest): ChatBatchResponse =
+        json.decodeFromString(
+            request(
+                "/api/v1/chat/batches",
+                method = "POST",
+                body = json.encodeToString(payload),
+            )
+        )
+
+    suspend fun chatBatchStatus(batchId: String): ChatBatchStatus =
+        json.decodeFromString(request("/api/v1/chat/batches/$batchId"))
+
+    suspend fun purgeChatData(): JsonObject =
+        json.decodeFromString(
+            request(
+                "/api/v1/chat/purge",
+                method = "POST",
+                body = """{"confirm":true}""",
+            )
+        )
+
+    suspend fun listTodos(
+        scope: String = "all",
+        since: String? = null,
+        limit: Int = 200,
+        cursor: String? = null,
+    ): TodoPage {
+        val params = buildString {
+            append("?scope=").append(URLEncoder.encode(scope, "UTF-8"))
+            append("&limit=").append(limit)
+            if (!since.isNullOrBlank()) {
+                append("&since=").append(URLEncoder.encode(since, "UTF-8"))
+            }
+            if (!cursor.isNullOrBlank()) {
+                append("&cursor=").append(URLEncoder.encode(cursor, "UTF-8"))
+            }
+        }
+        return json.decodeFromString(request("/api/v1/todos$params"))
+    }
+
+    suspend fun createTodo(body: JsonObject): TodoItem =
+        json.decodeFromString(
+            request("/api/v1/todos", method = "POST", body = body.toString())
+        )
+
+    suspend fun updateTodo(id: String, body: JsonObject): TodoItem =
+        json.decodeFromString(
+            request("/api/v1/todos/$id", method = "PATCH", body = body.toString())
+        )
+
+    suspend fun completeTodo(id: String): TodoItem =
+        json.decodeFromString(
+            request("/api/v1/todos/$id/complete", method = "POST")
+        )
+
+    suspend fun reopenTodo(id: String): TodoItem =
+        json.decodeFromString(
+            request("/api/v1/todos/$id/reopen", method = "POST")
+        )
+
+    suspend fun dismissTodo(id: String): TodoItem =
+        json.decodeFromString(
+            request("/api/v1/todos/$id/dismiss", method = "POST")
+        )
+
+    suspend fun deleteTodo(id: String) {
+        request("/api/v1/todos/$id", method = "DELETE")
+    }
+
+    suspend fun deleteAllTodos() {
+        request("/api/v1/todos?all=true", method = "DELETE")
+    }
+
+    suspend fun reportDeviceHealth(payload: DeviceHealthReport): JsonObject =
+        json.decodeFromString(
+            request(
+                "/api/v1/devices/health",
+                method = "POST",
+                body = json.encodeToString(payload),
+            )
+        )
+
+    suspend fun deviceHealth(): DeviceHealthList =
+        json.decodeFromString(request("/api/v1/devices/health"))
 
     suspend fun downloadNoteFile(jobId: String, name: String): ByteArray {
         val request = authorizedRequest("/api/v1/notes/$jobId/files/$name", "GET")

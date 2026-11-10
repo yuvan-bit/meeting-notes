@@ -1,15 +1,24 @@
 package com.meetingnotes.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import com.meetingnotes.app.capture.CaptureUploadScheduler
 import com.meetingnotes.app.data.LocalRecording
+import com.meetingnotes.app.notify.DailyDigestScheduler
+import com.meetingnotes.app.sync.ChatMaintenanceScheduler
+import com.meetingnotes.app.sync.TodoSyncScheduler
 import com.meetingnotes.app.ui.AppRoot
 import com.meetingnotes.app.ui.theme.MeetingTheme
 import com.meetingnotes.app.upload.UploadScheduler
@@ -19,6 +28,8 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 
     private var lastWarmupMs = 0L
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,6 +61,22 @@ class MainActivity : ComponentActivity() {
                     replace = recording.status == LocalRecording.STATUS_RECORDED,
                 )
             }
+        ChatMaintenanceScheduler.schedule(this)
+        if (container.settings.digestEnabled) {
+            DailyDigestScheduler.schedule(this)
+        } else {
+            DailyDigestScheduler.cancel(this)
+        }
+        if (container.settings.isPaired) {
+            CaptureUploadScheduler.enqueue(this)
+            TodoSyncScheduler.enqueue(this)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
         val now = System.currentTimeMillis()
         if (container.settings.isPaired && now - lastWarmupMs > 60_000) {
             lastWarmupMs = now

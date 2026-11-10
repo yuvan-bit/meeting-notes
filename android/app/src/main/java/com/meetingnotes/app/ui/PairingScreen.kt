@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +27,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -61,6 +63,7 @@ fun PairingScreen(
     }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var captureMode by rememberSaveable { mutableStateOf(false) }
     val insecureWarning = if (serverUrl.isBlank()) {
         null
     } else {
@@ -82,14 +85,24 @@ fun PairingScreen(
         error = null
         scope.launch {
             try {
-                val result = container.api.pair(serverUrl, code, deviceName)
+                val result = container.api.pair(
+                    serverUrl,
+                    code,
+                    deviceName,
+                    deviceKind = if (captureMode) "capture" else "main",
+                )
                 container.settings.savePairing(
                     serverUrl = serverUrl,
                     token = result.token,
                     deviceId = result.deviceId,
                     deviceName = deviceName,
+                    deviceKind = result.deviceKind,
+                    digestEnabled = result.digestEnabled,
                 )
                 container.noteCache.clear()
+                if (captureMode) {
+                    container.settings.chatCaptureEnabled = true
+                }
                 onPaired()
             } catch (e: Exception) {
                 error = e.message ?: "配对失败，请检查地址与配对码"
@@ -176,6 +189,24 @@ fun PairingScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("作为采集节点", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "旧手机只负责采集聊天通知，不录音、不发摘要。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = captureMode,
+                        onCheckedChange = { captureMode = it },
+                    )
+                }
                 if (insecureWarning != null) {
                     Card(
                         colors = CardDefaults.cardColors(

@@ -1,0 +1,166 @@
+package com.meetingnotes.app.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.meetingnotes.app.MeetingApp
+import com.meetingnotes.app.capture.ChatHealthReporter
+import com.meetingnotes.app.data.chat.DeviceHealthEntry
+
+@Composable
+fun CaptureHealthCard() {
+    val context = LocalContext.current
+    val container = (context.applicationContext as MeetingApp).container
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var entries by remember { mutableStateOf<List<DeviceHealthEntry>>(emptyList()) }
+    var reload by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(reload) {
+        if (!container.settings.isPaired) return@LaunchedEffect
+        loading = true
+        error = null
+        try {
+            entries = container.api.deviceHealth().items
+        } catch (e: Exception) {
+            error = e.message ?: "无法读取设备状态"
+        } finally {
+            loading = false
+        }
+    }
+
+    val self = entries.firstOrNull { it.deviceId == container.settings.deviceId }
+    val pc = entries.firstOrNull { it.role == "pc" }
+    val capture = entries.firstOrNull {
+        it.role == "phone" && it.kind == "capture" && it.deviceId != container.settings.deviceId
+    }
+    val notificationAccess = ChatHealthReporter.isNotificationAccessEnabled(context)
+    val buffer by container.captureBuffer.state.collectAsState()
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("采集状态", style = MaterialTheme.typography.titleMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (loading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    }
+                    IconButton(onClick = { reload += 1 }, enabled = !loading) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "刷新")
+                    }
+                }
+            }
+            StatusRow(
+                ok = notificationAccess,
+                text = if (notificationAccess) "通知使用权已开启" else "通知使用权未开启",
+            )
+            if (self?.health?.batteryOptimized == true) {
+                StatusRow(false, "系统可能限制后台运行", warning = true)
+            }
+            StatusRow(
+                ok = buffer.items.isNotEmpty(),
+                text = if (buffer.items.isEmpty()) {
+                    "本机暂无待上传消息"
+                } else {
+                    "本机待上传 ${buffer.items.size} 条"
+                },
+                warning = buffer.items.isNotEmpty(),
+            )
+            if (buffer.hiddenContent > 0) {
+                Text(
+                    "隐藏详情通知：${buffer.hiddenContent} 次（未采集正文）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            StatusRow(
+                ok = pc?.online == true,
+                text = when {
+                    pc == null -> "电脑尚未上报状态"
+                    pc.online -> "电脑在线" + (pc.health.model?.let { " · $it" } ?: "")
+                    else -> "电脑离线"
+                },
+                warning = pc?.online != true,
+            )
+            if (capture != null) {
+                val minutes = (capture.ageSeconds ?: 0) / 60
+                StatusRow(
+                    ok = capture.online,
+                    text = if (capture.online) {
+                        "采集节点 ${capture.name} 在线"
+                    } else {
+                        "采集节点 ${capture.name} 已离线 ${minutes} 分钟"
+                    },
+                    warning = !capture.online,
+                )
+            }
+            error?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusRow(ok: Boolean, text: String, warning: Boolean = false) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            if (ok) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline,
+            contentDescription = null,
+            tint = when {
+                ok -> MaterialTheme.colorScheme.primary
+                warning -> MaterialTheme.colorScheme.tertiary
+                else -> MaterialTheme.colorScheme.error
+            },
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(start = 8.dp),
+        )
+    }
+}

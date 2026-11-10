@@ -6,8 +6,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notes
+import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -60,9 +62,16 @@ private data class Tab(
     val icon: androidx.compose.ui.graphics.vector.ImageVector,
 )
 
-private val tabs = listOf(
+private val standardTabs = listOf(
     Tab("record", "录音", Icons.Filled.Mic),
     Tab("notes", "笔记", Icons.Filled.Notes),
+    Tab("todos", "待办", Icons.Filled.Checklist),
+    Tab("settings", "设置", Icons.Filled.Settings),
+)
+
+private val captureTabs = listOf(
+    Tab("todos", "待办", Icons.Filled.Checklist),
+    Tab("capture", "采集", Icons.Filled.Sensors),
     Tab("settings", "设置", Icons.Filled.Settings),
 )
 
@@ -70,6 +79,8 @@ private val tabs = listOf(
 private fun MainScaffold(onUnpaired: () -> Unit) {
     val context = LocalContext.current
     val container = (context.applicationContext as MeetingApp).container
+    val captureMode = container.settings.deviceKind == "capture"
+    val tabs = if (captureMode) captureTabs else standardTabs
     val updateState by container.updates.state.collectAsState()
     var dismissedVersion by rememberSaveable { mutableIntStateOf(0) }
     val navController = rememberNavController()
@@ -151,15 +162,51 @@ private fun MainScaffold(onUnpaired: () -> Unit) {
             }
             NavHost(
                 navController = navController,
-                startDestination = "record",
+                startDestination = if (captureMode) "capture" else "record",
                 modifier = Modifier.weight(1f),
             ) {
                 composable("record") { RecordScreen() }
                 composable("notes") {
                     NotesScreen(onOpenNote = { jobId -> navController.navigate("note/$jobId") })
                 }
+                composable("todos") {
+                    TodoScreen(
+                        onOpenTodo = { id -> navController.navigate("todo/$id") },
+                        onCreate = { navController.navigate("todo-edit") },
+                    )
+                }
+                composable("todo/{todoId}") { entry ->
+                    val todoId = entry.arguments?.getString("todoId").orEmpty()
+                    TodoDetailScreen(
+                        todoId = todoId,
+                        onBack = { navController.popBackStack() },
+                        onEdit = { id -> navController.navigate("todo-edit/$id") },
+                    )
+                }
+                composable("todo-edit") {
+                    TodoEditScreen(todoId = null, onDone = { navController.popBackStack() })
+                }
+                composable("todo-edit/{todoId}") { entry ->
+                    TodoEditScreen(
+                        todoId = entry.arguments?.getString("todoId"),
+                        onDone = { navController.popBackStack() },
+                    )
+                }
+                composable("capture") {
+                    CaptureSettingsScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenDiagnostics = { navController.navigate("diagnostics") },
+                    )
+                }
+                composable("diagnostics") {
+                    CaptureDiagnosticsScreen(onBack = { navController.popBackStack() })
+                }
                 composable("settings") {
-                    SettingsScreen(onUnpaired = onUnpaired)
+                    SettingsScreen(
+                        onUnpaired = onUnpaired,
+                        onOpenCapture = { navController.navigate("capture") },
+                        onOpenDiagnostics = { navController.navigate("diagnostics") },
+                    )
                 }
                 composable("note/{jobId}") { entry ->
                     val jobId = entry.arguments?.getString("jobId").orEmpty()
