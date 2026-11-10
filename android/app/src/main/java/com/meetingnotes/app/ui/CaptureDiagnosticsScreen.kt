@@ -104,6 +104,14 @@ fun CaptureDiagnosticsScreen(onBack: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    val uploadError = container.settings.lastChatUploadError
+                    if (uploadError.isNotBlank()) {
+                        Text(
+                            "上次上传失败：$uploadError",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { CaptureUploadScheduler.enqueue(context) }) {
                             Text("立即上传")

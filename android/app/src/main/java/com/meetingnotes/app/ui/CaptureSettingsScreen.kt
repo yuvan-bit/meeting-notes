@@ -137,6 +137,14 @@ fun CaptureSettingsScreen(
                         Text("立即上传")
                     }
                 }
+                val uploadError = container.settings.lastChatUploadError
+                if (uploadError.isNotBlank()) {
+                    Text(
+                        "上次上传失败：$uploadError",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
         }
 

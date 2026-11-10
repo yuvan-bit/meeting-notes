@@ -104,6 +104,18 @@ class SettingsStore(context: Context) {
             prefs.edit().putLong(KEY_SOURCE_SYNC, value).apply()
         }
 
+    var lastChatUploadError: String
+        get() = prefs.getString(KEY_LAST_UPLOAD_ERROR, "").orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_LAST_UPLOAD_ERROR, value.take(300)).apply()
+        }
+
+    var lastChatUploadAt: Long
+        get() = prefs.getLong(KEY_LAST_UPLOAD_AT, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_LAST_UPLOAD_AT, value).apply()
+        }
+
     val isPaired: Boolean
         get() = serverUrl.isNotBlank() && token.isNotBlank()
 
@@ -162,6 +174,8 @@ class SettingsStore(context: Context) {
         private const val KEY_URGENT = "todo_urgent_enabled"
         private const val KEY_EXTRA_PACKAGES = "chat_extra_packages"
         private const val KEY_SOURCE_SYNC = "chat_source_sync_at"
+        private const val KEY_LAST_UPLOAD_ERROR = "chat_last_upload_error"
+        private const val KEY_LAST_UPLOAD_AT = "chat_last_upload_at"
 
         fun normalizeUrl(raw: String): String {
             var url = raw.trim()

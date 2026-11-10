@@ -35,7 +35,7 @@
 
 ### 安卓发布
 
-- 已发布：**0.3.2（versionCode 8）**，12MB，签名证书 `CN=Meeting Notes`；`/api/v1/app/latest` 已返回正确哈希。上一版为 0.3.1（versionCode 7）、0.3.0（versionCode 6）。
+- 已发布：**0.3.3（versionCode 9）**，12MB，签名证书 `CN=Meeting Notes`；`/api/v1/app/latest` 已返回正确哈希。上一版为 0.3.2（versionCode 8）、0.3.1（versionCode 7）、0.3.0（versionCode 6）。
 - 发布方式：服务器 `server.cli publish-apk`，客户端通过 `/api/v1/app/latest` 检查更新。
 - 手机升级路径：App →「设置」→「应用更新」。
 - 本地构建产物：`android/app/build/outputs/apk/release/app-release.apk`（被 `.gitignore` 忽略，不要提交）。
@@ -396,7 +396,10 @@ tag： pre-chat-todo-20261110
 - 说明：本机 `NO_PROXY` 含 `[::1]` 会让 httpx 0.28 解析代理失败，跑 Python 测试时需清空；Android 工程在中文路径下 JDK 17 读取 Gradle 参数文件会按 GBK 解码导致 ClassNotFoundException，单元测试使用 ASCII 盘符映射（`subst X: "<项目目录>"`，从 `X:\android` 运行）即可，构建产物不受影响。
 - **已部署（2026-11-10 11:09）**：服务器代码已备份后更新，持久备份在 `/var/backups/meeting-notes/20261110-1110/`（`server.tar.gz` + SQLite `.backup`，600 权限）；`user_version=2`，新表齐全，`meeting-notes`/Koishi/NapCat/tailscaled 均 active，会议队列保持 2 个未受影响。
 - **待办独立推送（2026-11-10）**：服务器 `notes` 与 `todos` 是两条独立通道，会议回传只 bump notes，待办应用只 bump todos；安卓新增 `TodoPushListener` 长轮询 `/api/v1/todos/notifications`，电脑处理完并回传后立即同步，并用独立的 `todo_push` 通知渠道（与会议上传/摘要通知分开）提醒新待办。仅对 `source_id` 非空、`for_me=true` 且 1 小时内创建的新待办提醒；断网重连保留版本游标，联网后补推离线期间的结果。App 进程被系统杀死时无实时通知，仍有 15 分钟待办同步和每日摘要兜底。
-- **已发布 0.3.2（versionCode 8）**：APK SHA-256 `34ef80d3b5774cd9941d74e047f2b8c821c199b48a0d6a9ff641f6e83890a526`，大小 12,180,142 字节；服务器 `/api/v1/app/latest` 与下载接口哈希一致。签名证书沿用 `2665753b…`。0.3.1（versionCode 7）为断网补推修正前的过渡版。
+- **实测问题与修复（2026-11-11）**：0.3.2 实测未收到待办推送。服务器取证：`chat_batches=0`、`chat_messages=0`、`todos=0`；手机健康上报 `pending_uploads=47`、`notification_access=1`、最后捕获在更新前；PC 聊天代理从 06:34 起连不上服务器（SSL EOF），手动重启任务后恢复长轮询。根因是：采集开关默认关闭后，上传 Worker 也把 `chatCaptureEnabled` 当成了上传前置条件，更新前缓存的 47 条消息被永久挡住；同时后台代理进程在电脑休眠/网络切换后停留在失效连接上。
+  - 0.3.3 修复：上传 Worker 只要求已配对，关闭采集仍会清空已缓冲消息；维护 Worker 始终触发上传；WorkManager 改用 `REPLACE` 打断卡住的旧任务链；采集页/诊断页显示上次上传错误。
+  - 已手动重启 `MeetingNotesChatAgent`，服务器日志确认恢复 `/agent/chat/notifications` 长轮询和 `/agent/health`。
+- **已发布 0.3.3（versionCode 9）**：APK SHA-256 `f740ec30bfc1187c97b46d39d6b246a1fe9e20d0cd830f2d6872f913316b7502`，大小 12,180,142 字节；服务器 `/api/v1/app/latest` 与下载接口哈希一致。签名证书沿用 `2665753b…`。
 - **已安装 PC 计划任务**：`MeetingNotesChatAgent` 已运行（LastTaskResult=267009），`chat_agent.log` 显示已连上服务器；会议通知监听仍有一个常驻实例。
 - **未完成**：M0 真机验证（微信/企微通知详情、锁屏、免打扰、HyperOS 后台、隐藏详情）、真实聊天样本的模型准确率、08:30 实际到达时间、OCR Phase 3。上述项目不得宣称已验收。
 
@@ -580,8 +583,8 @@ sudo -u meeting env MEETING_DATA_DIR=/var/lib/meeting-notes \
 [x] 100 分钟录音分段转写（7 段）通过；9813 字逐字稿 map-reduce 摘要（3 段）通过
 [x] 工作台 `http://127.0.0.1:7861/` 返回 HTTP 200
 [x] `cloud_agent requeue` 能把 orphaned 任务放回 pretch 并按短任务优先排序
-[x] /api/v1/app/latest 返回 version_code=8 / 0.3.2，下载接口哈希一致（2026-11-10）
-[ ] 手机安装 0.3.2 后能打开笔记，且二次打开秒显
+[x] /api/v1/app/latest 返回 version_code=9 / 0.3.3，下载接口哈希一致（2026-11-11）
+[ ] 手机安装 0.3.3 后能打开笔记，且二次打开秒显
 [ ] 新录一段 1 分钟音频，通知栏出现上传进度并很快完成
 [ ] 手机上传完成后，PC 的 `notify.log` 立即出现「收到服务器新音频通知」，随后 agent.log 出现「已预取音频」
 [ ] 联网时 `data/cloud/prefetch/` 出现任务；断网后仍能完成转写并写入 outbox；恢复联网后自动上传
@@ -590,6 +593,7 @@ sudo -u meeting env MEETING_DATA_DIR=/var/lib/meeting-notes \
 [x] git status 中没有 data/、APK、keystore、promo/、models/ 等不应提交的内容（2026-10-30 09:25）
 [x] 聊天待办 M1 代码、服务器/PC/安卓自动测试通过（2026-11-10，115 + 27）
 [ ] 待办独立推送真机验证：电脑处理完成后手机收到 `todo_push` 通知，会议通知不混入
+[ ] 0.3.3 验证 47 条旧缓冲是否自动上传、服务器是否生成批次/待办（2026-11-11 实测中）
 [ ] 聊天待办 M0 真机验收：微信/企微通知、隐藏详情、锁屏/免打扰、HyperOS 后台
 [ ] 真实聊天样本的待办准确率/重复率/时间准确率
 [x] 服务器部署聊天接口并备份数据库（2026-11-10，备份 `/var/backups/meeting-notes/20261110-1110/`）

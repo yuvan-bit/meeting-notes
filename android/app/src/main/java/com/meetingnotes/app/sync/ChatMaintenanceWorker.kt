@@ -22,10 +22,8 @@ class ChatMaintenanceWorker(
     override suspend fun doWork(): Result {
         val container = (applicationContext as MeetingApp).container
         if (!container.settings.isPaired) return Result.success()
-        if (container.settings.chatCaptureEnabled) {
-            CaptureUploadScheduler.enqueue(applicationContext)
-            ChatHealthReporter.reportNow(applicationContext)
-        }
+        CaptureUploadScheduler.enqueue(applicationContext)
+        ChatHealthReporter.reportNow(applicationContext)
         val now = System.currentTimeMillis()
         if (now - container.settings.lastSourceSyncAt > 6 * 3600_000L) {
             runCatching { container.chatSources.sync(container.api) }

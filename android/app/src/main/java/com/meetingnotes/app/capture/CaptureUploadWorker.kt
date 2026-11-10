@@ -28,9 +28,14 @@ class CaptureUploadWorker(
 
     override suspend fun doWork(): Result {
         val settings = container.settings
-        if (!settings.isPaired || !settings.chatCaptureEnabled) return Result.success()
+        if (!settings.isPaired) return Result.success()
+        // 采集开关只控制“是否继续接收新通知”；已缓冲的消息必须继续上传，
+        // 否则用户关闭开关后旧消息会永久卡在本机。
         val pending = container.captureBuffer.pending()
-        if (pending.isEmpty()) return Result.success()
+        if (pending.isEmpty()) {
+            settings.lastChatUploadError = ""
+            return Result.success()
+        }
 
         val groups = pending.groupBy {
             ChatText.key(it.app + "\u0000" + it.title)
@@ -41,19 +46,28 @@ class CaptureUploadWorker(
                     uploadGroup(group)
                 }
             }
+            settings.lastChatUploadError = ""
+            settings.lastChatUploadAt = System.currentTimeMillis()
             ChatHealthReporter.reportNow(applicationContext)
             Result.success()
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiException) {
+            settings.lastChatUploadError =
+                "HTTP ${e.statusCode}：${e.message ?: "上传失败"}"
+            settings.lastChatUploadAt = System.currentTimeMillis()
             when {
                 e.statusCode == 408 || e.statusCode == 429 || e.statusCode >= 500 ||
                     e.statusCode == 0 -> Result.retry()
                 else -> Result.failure()
             }
         } catch (e: IOException) {
+            settings.lastChatUploadError = "网络异常：${e.message ?: "无法连接服务器"}"
+            settings.lastChatUploadAt = System.currentTimeMillis()
             Result.retry()
         } catch (e: Exception) {
+            settings.lastChatUploadError = "上传异常：${e.message ?: "未知错误"}"
+            settings.lastChatUploadAt = System.currentTimeMillis()
             Result.failure()
         }
     }
