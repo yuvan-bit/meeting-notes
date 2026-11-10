@@ -39,6 +39,42 @@ class PipelineError(RuntimeError):
     pass
 
 
+class PipelinePaused(PipelineError):
+    def __init__(self, state_path: str | Path) -> None:
+        self.state_path = Path(state_path)
+        super().__init__(f"流水线已在安全点暂停：{self.state_path.name}")
+
+
+PAUSE_STATE_VERSION = 1
+
+
+def save_pause_state(path: str | Path, state: dict) -> Path:
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = dict(state)
+    payload["version"] = PAUSE_STATE_VERSION
+    payload["updated_at"] = datetime.now().replace(microsecond=0).isoformat()
+    tmp = target.with_suffix(".tmp")
+    tmp.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    os.replace(tmp, target)
+    return target
+
+
+def load_pause_state(path: str | Path) -> dict:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise PipelineError(f"断点文件无法读取：{exc}") from exc
+    if not isinstance(data, dict) or data.get("version") != PAUSE_STATE_VERSION:
+        raise PipelineError("断点文件版本不支持")
+    segments = data.get("segments")
+    if not isinstance(segments, list) or not segments:
+        raise PipelineError("断点文件缺少转写结果")
+    return data
+
+
 @dataclass
 class JobResult:
     job_id: str
@@ -253,64 +289,32 @@ def _prepare_chunks(
     return chunks
 
 
-def run_pipeline(
-    input_path: str | Path,
-    hotwords: str = "",
-    speaker_map_text: str = "",
-    model: str = config.DEFAULT_LLM,
-    asr_device: str = config.ASR_DEVICE,
-    content_type: str = "auto",
-    progress: ProgressFn | None = None,
-    lock_wait: bool = True,
-) -> JobResult:
-    def report_wait() -> None:
-        if progress:
-            progress(0.01, "本机算力正被另一个任务占用，等待中…")
-
-    with processing_lock(blocking=lock_wait, on_wait=report_wait):
-        return _run_pipeline(
-            input_path,
-            hotwords=hotwords,
-            speaker_map_text=speaker_map_text,
-            model=model,
-            asr_device=asr_device,
-            content_type=content_type,
-            progress=progress,
-        )
-
-
-def _run_pipeline(
-    input_path: str | Path,
-    hotwords: str = "",
-    speaker_map_text: str = "",
-    model: str = config.DEFAULT_LLM,
-    asr_device: str = config.ASR_DEVICE,
-    content_type: str = "auto",
-    progress: ProgressFn | None = None,
-) -> JobResult:
-    def report(fraction: float, message: str) -> None:
-        if progress:
-            progress(max(0.0, min(1.0, fraction)), message)
-
-    source = Path(input_path)
-    if not source.is_file():
-        raise PipelineError(f"找不到输入文件：{source}")
-
-    requested_type = content_type if content_type in {"meeting", "course"} else "auto"
-    started = time.time()
-    job_id = f"{time.strftime('%Y%m%d_%H%M%S')}_{safe_stem(source.stem)}"
-    work_dir = config.WORK_DIR / job_id
-    suffix = 1
-    while work_dir.exists():
-        suffix += 1
-        work_dir = config.WORK_DIR / f"{job_id}_{suffix}"
-    job_id = work_dir.name
-    work_dir.mkdir(parents=True, exist_ok=True)
-
+def _prepare_transcription(
+    source: Path,
+    work_dir: Path,
+    job_id: str,
+    hotwords: str,
+    asr_device: str,
+    requested_type: str,
+    report: ProgressFn,
+    *,
+    yield_check: Callable[[], bool] | None,
+    resume_state: str | Path | None,
+    pause_state_path: str | Path | None,
+) -> tuple[list[Segment], str, int, str, float, list[str], str]:
     warnings: list[str] = []
-    success = False
-    wav_path = work_dir / "audio16k.wav"
-    try:
+    if resume_state:
+        state = load_pause_state(resume_state)
+        segments = [Segment(**item) for item in state["segments"]]
+        duration_s = float(state.get("duration_s") or 0.0)
+        device = str(state.get("asr_device") or asr_device)
+        asr_chunks = int(state.get("asr_chunks") or 1)
+        asr_engine = str(state.get("asr_engine") or config.ASR_ENGINE)
+        requested_type = str(state.get("content_type") or requested_type)
+        warnings = [str(item) for item in state.get("warnings") or []]
+        warnings.append("已从上次中断处恢复，跳过了重复转写。")
+        report(0.62, "已恢复上次转写结果，继续生成纪要…")
+    else:
         report(0.02, "读取音频信息…")
         duration_s = probe_duration(source)
         if duration_s > 7200:
@@ -319,6 +323,7 @@ def _run_pipeline(
             )
 
         report(0.06, "转换为 16kHz 单声道 WAV…")
+        wav_path = work_dir / "audio16k.wav"
         convert_to_wav(source, wav_path)
 
         whisper_engine = config.ASR_ENGINE == "whisper"
@@ -391,6 +396,133 @@ def _run_pipeline(
                     "跨段同一说话人可能显示为不同编号。"
                 )
         report(0.62, f"转写完成（{device}，{asr_chunks} 段）")
+
+    if yield_check and yield_check():
+        state_path = (
+            Path(pause_state_path)
+            if pause_state_path
+            else work_dir / "pause_state.json"
+        )
+        save_pause_state(
+            state_path,
+            {
+                "version": PAUSE_STATE_VERSION,
+                "job_id": job_id,
+                "input_name": source.name,
+                "duration_s": duration_s,
+                "asr_device": device,
+                "asr_chunks": asr_chunks,
+                "asr_engine": asr_engine,
+                "content_type": requested_type,
+                "warnings": warnings,
+                "segments": [segment.to_dict() for segment in segments],
+                "created_at": datetime.now().replace(microsecond=0).isoformat(),
+            },
+        )
+        raise PipelinePaused(state_path)
+
+    return (
+        segments,
+        device,
+        asr_chunks,
+        asr_engine,
+        duration_s,
+        warnings,
+        requested_type,
+    )
+
+
+def run_pipeline(
+    input_path: str | Path,
+    hotwords: str = "",
+    speaker_map_text: str = "",
+    model: str = config.DEFAULT_LLM,
+    asr_device: str = config.ASR_DEVICE,
+    content_type: str = "auto",
+    progress: ProgressFn | None = None,
+    lock_wait: bool = True,
+    yield_check: Callable[[], bool] | None = None,
+    resume_state: str | Path | None = None,
+    pause_state_path: str | Path | None = None,
+) -> JobResult:
+    def report_wait() -> None:
+        if progress:
+            progress(0.01, "本机算力正被另一个任务占用，等待中…")
+
+    with processing_lock(blocking=lock_wait, on_wait=report_wait):
+        return _run_pipeline(
+            input_path,
+            hotwords=hotwords,
+            speaker_map_text=speaker_map_text,
+            model=model,
+            asr_device=asr_device,
+            content_type=content_type,
+            progress=progress,
+            yield_check=yield_check,
+            resume_state=resume_state,
+            pause_state_path=pause_state_path,
+        )
+
+
+def _run_pipeline(
+    input_path: str | Path,
+    hotwords: str = "",
+    speaker_map_text: str = "",
+    model: str = config.DEFAULT_LLM,
+    asr_device: str = config.ASR_DEVICE,
+    content_type: str = "auto",
+    progress: ProgressFn | None = None,
+    yield_check: Callable[[], bool] | None = None,
+    resume_state: str | Path | None = None,
+    pause_state_path: str | Path | None = None,
+) -> JobResult:
+    def report(fraction: float, message: str) -> None:
+        if progress:
+            progress(max(0.0, min(1.0, fraction)), message)
+
+    source = Path(input_path)
+    if not source.is_file():
+        raise PipelineError(f"找不到输入文件：{source}")
+
+    requested_type = content_type if content_type in {"meeting", "course"} else "auto"
+    started = time.time()
+    job_id = f"{time.strftime('%Y%m%d_%H%M%S')}_{safe_stem(source.stem)}"
+    work_dir = config.WORK_DIR / job_id
+    suffix = 1
+    while work_dir.exists():
+        suffix += 1
+        work_dir = config.WORK_DIR / f"{job_id}_{suffix}"
+    job_id = work_dir.name
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    warnings: list[str] = []
+    success = False
+    paused = False
+    try:
+        try:
+            (
+                segments,
+                device,
+                asr_chunks,
+                asr_engine,
+                duration_s,
+                warnings,
+                requested_type,
+            ) = _prepare_transcription(
+                source,
+                work_dir,
+                job_id,
+                hotwords,
+                asr_device,
+                requested_type,
+                report,
+                yield_check=yield_check,
+                resume_state=resume_state,
+                pause_state_path=pause_state_path,
+            )
+        except PipelinePaused:
+            paused = True
+            raise
 
         mapping = parse_speaker_map(speaker_map_text)
         names = resolve_speaker_names(segments, mapping)
@@ -551,7 +683,18 @@ def _run_pipeline(
         report(1.0, f"完成，已归档到资料库（{kind_label}）")
         return result
     finally:
-        if success and os.environ.get("MEETING_KEEP_WAV") != "1":
+        if paused:
+            state_file = (
+                Path(pause_state_path)
+                if pause_state_path
+                else work_dir / "pause_state.json"
+            )
+            try:
+                if state_file.resolve().parent != work_dir.resolve():
+                    shutil.rmtree(work_dir, ignore_errors=True)
+            except OSError:
+                pass
+        elif success and os.environ.get("MEETING_KEEP_WAV") != "1":
             shutil.rmtree(work_dir, ignore_errors=True)
 
 

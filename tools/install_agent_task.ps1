@@ -8,6 +8,7 @@ $root = Split-Path -Parent $PSScriptRoot
 if (-not $root) { $root = (Get-Location).Path }
 $taskName = "MeetingNotesCloudAgent"
 $notifyTaskName = "MeetingNotesNotifyListener"
+$chatTaskName = "MeetingNotesChatAgent"
 $ollamaTaskName = "OllamaKeepAlive"
 $keepaliveDir = Join-Path $env:LOCALAPPDATA "MeetingNotes"
 $keepaliveTarget = Join-Path $keepaliveDir "ollama-keepalive.vbs"
@@ -22,10 +23,12 @@ function Remove-OllamaKeepAlive {
 
 if ($Uninstall) {
     Stop-ScheduledTask -TaskName $notifyTaskName -ErrorAction SilentlyContinue
+    Stop-ScheduledTask -TaskName $chatTaskName -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $notifyTaskName -Confirm:$false -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $chatTaskName -Confirm:$false -ErrorAction SilentlyContinue
     Remove-OllamaKeepAlive
-    Write-Host "Removed scheduled tasks '$taskName' and '$notifyTaskName'."
+    Write-Host "Removed scheduled tasks '$taskName', '$notifyTaskName' and '$chatTaskName'."
     exit 0
 }
 
@@ -50,8 +53,15 @@ $notifySettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIf
 Register-ScheduledTask -TaskName $notifyTaskName -Action $notifyAction -Trigger @($logon) -Settings $notifySettings -Principal $principal -Description "Meeting notes push listener: wait for server notifications and trigger the agent" -Force | Out-Null
 Start-ScheduledTask -TaskName $notifyTaskName
 
+Stop-ScheduledTask -TaskName $chatTaskName -ErrorAction SilentlyContinue
+$chatAction = New-ScheduledTaskAction -Execute $pythonw -Argument "-m app.chat_agent run" -WorkingDirectory $root
+$chatSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1)
+Register-ScheduledTask -TaskName $chatTaskName -Action $chatAction -Trigger @($logon) -Settings $chatSettings -Principal $principal -Description "Chat-to-todo agent: long-poll inbox batches and extract todos with the local model" -Force | Out-Null
+Start-ScheduledTask -TaskName $chatTaskName
+
 Write-Host "Registered scheduled task '$taskName' (pull check every $IntervalMinutes minutes)."
 Write-Host "Registered scheduled task '$notifyTaskName' (long-poll push listener at logon)."
+Write-Host "Registered scheduled task '$chatTaskName' (chat-to-todo agent at logon)."
 Write-Host "Removed legacy '$ollamaTaskName'; Ollama starts only when a job is ready."
 Write-Host "Python: $pythonw"
 Write-Host "Uninstall: powershell -ExecutionPolicy Bypass -File tools\install_agent_task.ps1 -Uninstall"

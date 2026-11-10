@@ -14,8 +14,13 @@ ORPHAN_DIR = CLOUD_DIR / "orphaned"
 AGENT_FILE = CLOUD_DIR / "agent.json"
 AGENT_LOCK = CLOUD_DIR / "agent.lock"
 LOG_FILE = CLOUD_DIR / "agent.log"
+CHAT_AGENT_LOCK = CLOUD_DIR / "chat_agent.lock"
+CHAT_LOG_FILE = CLOUD_DIR / "chat_agent.log"
+CHAT_PROFILE_FILE = CLOUD_DIR / "chat_profile.json"
+YIELD_FILE = CLOUD_DIR / "yield.request"
+PAUSED_DIR = CLOUD_DIR / "paused"
 
-for _dir in (CLOUD_DIR, INBOX_DIR, PREFETCH_DIR, OUTBOX_DIR, ORPHAN_DIR):
+for _dir in (CLOUD_DIR, INBOX_DIR, PREFETCH_DIR, OUTBOX_DIR, ORPHAN_DIR, PAUSED_DIR):
     _dir.mkdir(parents=True, exist_ok=True)
 
 

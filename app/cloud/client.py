@@ -92,13 +92,63 @@ class CloudClient:
     def me(self) -> dict:
         return self._get_json("/api/v1/me")
 
-    def _get_json(self, path: str) -> dict:
+    def _get_json(self, path: str, params: dict | None = None) -> dict:
         try:
-            response = self._client.get(path)
+            response = self._client.get(path, params=params)
         except httpx.HTTPError as exc:
             raise CloudError(f"无法连接服务器：{exc}") from exc
         _raise_for(response)
         return response.json()
+
+    def _post_json(self, path: str, payload: dict | None = None, timeout: float = 60.0) -> dict:
+        try:
+            response = self._client.post(path, json=payload or {}, timeout=timeout)
+        except httpx.HTTPError as exc:
+            raise CloudError(f"无法连接服务器：{exc}") from exc
+        _raise_for(response)
+        return response.json()
+
+    def next_chat_batch(self) -> dict | None:
+        try:
+            response = self._client.get("/api/v1/agent/chat/batches/next")
+        except httpx.HTTPError as exc:
+            raise CloudError(f"无法连接服务器：{exc}") from exc
+        if response.status_code == 204:
+            return None
+        _raise_for(response)
+        return response.json()
+
+    def chat_heartbeat(self, batch_id: str) -> dict:
+        return self._post_json(
+            f"/api/v1/agent/chat/batches/{batch_id}/heartbeat", timeout=20.0
+        )
+
+    def submit_chat_result(self, batch_id: str, payload: dict) -> dict:
+        return self._post_json(
+            f"/api/v1/agent/chat/batches/{batch_id}/result", payload, timeout=60.0
+        )
+
+    def fail_chat_batch(self, batch_id: str, error: str) -> dict:
+        return self._post_json(
+            f"/api/v1/agent/chat/batches/{batch_id}/fail",
+            {"error": (error or "未知错误")[:2000]},
+            timeout=20.0,
+        )
+
+    def chat_notifications(self, since: int, wait: int = 30) -> dict:
+        try:
+            response = self._client.get(
+                "/api/v1/agent/chat/notifications",
+                params={"since": since, "wait": wait},
+                timeout=httpx.Timeout(connect=15.0, read=wait + 20, write=30.0, pool=15.0),
+            )
+        except httpx.HTTPError as exc:
+            raise CloudError(f"无法连接服务器：{exc}") from exc
+        _raise_for(response)
+        return response.json()
+
+    def agent_health(self, payload: dict) -> dict:
+        return self._post_json("/api/v1/agent/health", payload, timeout=20.0)
 
     def next_job(self) -> dict | None:
         try:

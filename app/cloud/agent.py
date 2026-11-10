@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import os
@@ -10,15 +11,23 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+from ..chat.scheduler import yield_requested
 from ..locks import ProcessingBusy
 from ..models import unresolved_models
-from ..pipeline import JobResult, run_pipeline
+from ..pipeline import (
+    JobResult,
+    PipelineError,
+    PipelinePaused,
+    load_pause_state,
+    run_pipeline,
+)
 from .client import CloudClient, CloudError
 from .config import (
     INBOX_DIR,
     ORPHAN_DIR,
     OUTBOX_DIR,
     PREFETCH_DIR,
+    YIELD_FILE,
     AgentSettings,
 )
 from .idle import IdleStatus, evaluate_idle
@@ -180,11 +189,13 @@ class CloudAgent:
         settings: AgentSettings,
         client: CloudClient | None = None,
         pipeline: Callable[..., JobResult] = run_pipeline,
+        yield_path: Path = YIELD_FILE,
     ) -> None:
         self.credentials = credentials
         self.settings = settings
         self.client = client or CloudClient(credentials.server_url, credentials.token)
         self.pipeline = pipeline
+        self.yield_path = yield_path
 
     def close(self) -> None:
         self.client.close()
@@ -347,7 +358,12 @@ class CloudAgent:
             for folder in PREFETCH_DIR.iterdir()
             if folder.is_dir() and not folder.name.startswith(".tmp-")
         ]
-        folders.sort(key=lambda folder: folder.stat().st_mtime)
+        folders.sort(
+            key=lambda folder: (
+                0 if (folder / "pause_state.json").is_file() else 1,
+                folder.stat().st_mtime,
+            )
+        )
         for folder in folders:
             manifest_path = folder / PREFETCH_MANIFEST
             if not manifest_path.is_file():
@@ -385,6 +401,15 @@ class CloudAgent:
         if not isinstance(recording, dict):
             recording = {}
         audio = folder / str(manifest.get("audio_file") or "")
+        pause_state = folder / "pause_state.json"
+        resume_state = None
+        if pause_state.is_file():
+            try:
+                load_pause_state(pause_state)
+                resume_state = pause_state
+            except PipelineError as exc:
+                logger.warning("断点文件无效，重新转写：job=%s %s", job_id, exc)
+                pause_state.unlink(missing_ok=True)
         missing_tools = [
             name for name in ("ffmpeg", "ffprobe") if shutil.which(name) is None
         ]
@@ -408,14 +433,28 @@ class CloudAgent:
                 "ASR 模型尚未缓存，首次使用需要联网下载：%s", "、".join(missing_models)
             )
         try:
-            result = self.pipeline(
-                audio,
-                content_type=str(recording.get("content_type") or "auto"),
-                model=self.settings.model,
-                asr_device=self.settings.asr_device,
-                lock_wait=False,
-            )
+            options = {
+                "content_type": str(recording.get("content_type") or "auto"),
+                "model": self.settings.model,
+                "asr_device": self.settings.asr_device,
+                "lock_wait": False,
+                "yield_check": lambda: yield_requested(self.yield_path),
+                "resume_state": resume_state,
+                "pause_state_path": pause_state,
+            }
+            supported = inspect.signature(self.pipeline).parameters
+            if not any(
+                param.kind == inspect.Parameter.VAR_KEYWORD
+                for param in supported.values()
+            ):
+                options = {
+                    name: value
+                    for name, value in options.items()
+                    if name in supported
+                }
+            result = self.pipeline(audio, **options)
             outbox = save_outbox(job_id, recording_id, result)
+            pause_state.unlink(missing_ok=True)
             logger.info("本地转写完成：%s（%s）", result.topic, result.output_dir)
             try:
                 self._upload_folder(outbox)
@@ -423,6 +462,8 @@ class CloudAgent:
                 logger.warning("结果上传失败，保留待重试：%s", exc)
             shutil.rmtree(folder, ignore_errors=True)
             logger.info("本地任务完成：job=%s", job_id)
+        except PipelinePaused:
+            logger.info("会议任务已暂停，等待聊天批次处理：job=%s", job_id)
         except ProcessingBusy:
             logger.warning("本机算力正被其他任务占用，稍后重试：%s", job_id)
         except Exception as exc:
