@@ -399,6 +399,7 @@ tag： pre-chat-todo-20261110
 - **实测问题与修复（2026-11-11）**：0.3.2 实测未收到待办推送。服务器取证：`chat_batches=0`、`chat_messages=0`、`todos=0`；手机健康上报 `pending_uploads=47`、`notification_access=1`、最后捕获在更新前；PC 聊天代理从 06:34 起连不上服务器（SSL EOF），手动重启任务后恢复长轮询。根因是：采集开关默认关闭后，上传 Worker 也把 `chatCaptureEnabled` 当成了上传前置条件，更新前缓存的 47 条消息被永久挡住；同时后台代理进程在电脑休眠/网络切换后停留在失效连接上。
   - 0.3.3 修复：上传 Worker 只要求已配对，关闭采集仍会清空已缓冲消息；维护 Worker 始终触发上传；WorkManager 改用 `REPLACE` 打断卡住的旧任务链；采集页/诊断页显示上次上传错误。
   - 已手动重启 `MeetingNotesChatAgent`，服务器日志确认恢复 `/agent/chat/notifications` 长轮询和 `/agent/health`。
+  - 真实模型冒烟又发现：`qwen3.5:4b` 默认把推理写进 `message.thinking`，`content` 为空；且输出 schema 只强制 `action` 时模型会省略 `title`/`evidence`，动作会被全部丢弃。PC 端已改为 `think=false` 并把 `title/todo_id/assignee/for_me/owner_confidence/confidence/evidence` 设为必填；真实模型合成消息已能产出合法 create/update 动作。该修复只涉及 PC，不需要新 APK。
 - **已发布 0.3.3（versionCode 9）**：APK SHA-256 `f740ec30bfc1187c97b46d39d6b246a1fe9e20d0cd830f2d6872f913316b7502`，大小 12,180,142 字节；服务器 `/api/v1/app/latest` 与下载接口哈希一致。签名证书沿用 `2665753b…`。
 - **已安装 PC 计划任务**：`MeetingNotesChatAgent` 已运行（LastTaskResult=267009），`chat_agent.log` 显示已连上服务器；会议通知监听仍有一个常驻实例。
 - **未完成**：M0 真机验证（微信/企微通知详情、锁屏、免打扰、HyperOS 后台、隐藏详情）、真实聊天样本的模型准确率、08:30 实际到达时间、OCR Phase 3。上述项目不得宣称已验收。

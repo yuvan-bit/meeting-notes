@@ -96,6 +96,9 @@ class ChatWorker:
             ],
             "stream": False,
             "format": OUTPUT_SCHEMA,
+            # qwen3.5 默认把推理写进 message.thinking，content 为空；
+            # 关闭 thinking 才能让结构化 JSON 落进 content。
+            "think": False,
             "options": {
                 "temperature": 0.1,
                 "num_ctx": self.num_ctx,

@@ -66,7 +66,19 @@ OUTPUT_SCHEMA = {
                     "todo_id": {"type": "string"},
                     "reason": {"type": "string"},
                 },
-                "required": ["action"],
+                # 只强制 action 时模型会省略 title/evidence 等关键字段，
+                # 导致所有动作被 Pydantic 丢弃。统一要求这些字段；update/cancel
+                # 的额外字段由服务端忽略，create 的 todo_id 也由服务端忽略。
+                "required": [
+                    "action",
+                    "title",
+                    "todo_id",
+                    "assignee",
+                    "for_me",
+                    "owner_confidence",
+                    "confidence",
+                    "evidence",
+                ],
                 "additionalProperties": False,
             },
         }

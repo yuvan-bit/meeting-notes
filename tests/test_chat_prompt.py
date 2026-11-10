@@ -17,14 +17,15 @@ def test_system_prompt_treats_chat_as_data() -> None:
     assert "不要直接完成" in SYSTEM_PROMPT
 
 
-def test_output_schema_has_action_enum() -> None:
-    action = OUTPUT_SCHEMA["properties"]["actions"]["items"]["properties"]["action"]
-    assert action["enum"] == [
+def test_output_schema_has_action_enum_and_required_fields() -> None:
+    item = OUTPUT_SCHEMA["properties"]["actions"]["items"]
+    assert item["properties"]["action"]["enum"] == [
         "create",
         "update",
         "cancel",
         "complete_suggested",
     ]
+    assert {"title", "evidence", "assignee", "for_me"} <= set(item["required"])
 
 
 def test_build_input_contains_context_and_todos() -> None:
