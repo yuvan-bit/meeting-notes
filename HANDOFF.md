@@ -35,7 +35,7 @@
 
 ### 安卓发布
 
-- 已发布：**0.2.3（versionCode 5）**，12MB，签名证书 `CN=Meeting Notes`。
+- 已发布：**0.3.0（versionCode 6）**，12MB，签名证书 `CN=Meeting Notes`；`/api/v1/app/latest` 已返回正确哈希。上一版为 0.2.3（versionCode 5）。
 - 发布方式：服务器 `server.cli publish-apk`，客户端通过 `/api/v1/app/latest` 检查更新。
 - 手机升级路径：App →「设置」→「应用更新」。
 - 本地构建产物：`android/app/build/outputs/apk/release/app-release.apk`（被 `.gitignore` 忽略，不要提交）。
@@ -394,7 +394,10 @@ tag： pre-chat-todo-20261110
 - Python：`NO_PROXY= no_proxy= .venv/Scripts/python.exe -m pytest server/tests tests -q` → **114 passed**（含聊天批次→PC→待办端到端、租约/幂等/清理/暂停续跑）。
 - 安卓：`testDebugUnitTest` **23 passed**（通知解析、分组时区/午夜/优先级、文本归一化）；`assembleDebug`、`assembleRelease`、`lintDebug` 通过（lint 0 errors；4 个既有 warning）。
 - 说明：本机 `NO_PROXY` 含 `[::1]` 会让 httpx 0.28 解析代理失败，跑 Python 测试时需清空；Android 工程在中文路径下 JDK 17 读取 Gradle 参数文件会按 GBK 解码导致 ClassNotFoundException，单元测试使用 ASCII 盘符映射（`subst X: "<项目目录>"`，从 `X:\android` 运行）即可，构建产物不受影响。
-- **未完成**：M0 真机验证（微信/企微通知详情、锁屏、免打扰、HyperOS 后台、隐藏详情）、真实聊天样本的模型准确率、服务器部署、本机 ChatAgent 计划任务安装、08:30 实际到达时间、OCR Phase 3。上述项目不得宣称已验收。
+- **已部署（2026-11-10 11:09）**：服务器代码已备份后更新，备份在 `/tmp/meeting-notes-backup-20261110-1110/`（`server.tar.gz` + SQLite `.backup`）；`user_version=2`，新表齐全，`meeting-notes`/Koishi/NapCat/tailscaled 均 active，会议队列保持 2 个未受影响。
+- **已发布 0.3.0（versionCode 6）**：APK SHA-256 `9ba6cbd209cab132af81f0d7c67b7330adbeb435b9673925cac01445f0fd5f41`，大小 12,180,142 字节；服务器 `/api/v1/app/latest` 与下载接口哈希一致。签名证书沿用 `2665753b…`。
+- **已安装 PC 计划任务**：`MeetingNotesChatAgent` 已运行（LastTaskResult=267009），`chat_agent.log` 显示已连上服务器；会议通知监听仍有一个常驻实例。
+- **未完成**：M0 真机验证（微信/企微通知详情、锁屏、免打扰、HyperOS 后台、隐藏详情）、真实聊天样本的模型准确率、08:30 实际到达时间、OCR Phase 3。上述项目不得宣称已验收。
 
 ## 6. 常用命令
 ### 测试
@@ -576,8 +579,8 @@ sudo -u meeting env MEETING_DATA_DIR=/var/lib/meeting-notes \
 [x] 100 分钟录音分段转写（7 段）通过；9813 字逐字稿 map-reduce 摘要（3 段）通过
 [x] 工作台 `http://127.0.0.1:7861/` 返回 HTTP 200
 [x] `cloud_agent requeue` 能把 orphaned 任务放回 pretch 并按短任务优先排序
-[ ] /api/v1/app/latest 返回 version_code=5 / 0.2.3
-[ ] 手机安装 0.2.3 后能打开笔记，且二次打开秒显
+[x] /api/v1/app/latest 返回 version_code=6 / 0.3.0，下载接口哈希一致（2026-11-10）
+[ ] 手机安装 0.3.0 后能打开笔记，且二次打开秒显
 [ ] 新录一段 1 分钟音频，通知栏出现上传进度并很快完成
 [ ] 手机上传完成后，PC 的 `notify.log` 立即出现「收到服务器新音频通知」，随后 agent.log 出现「已预取音频」
 [ ] 联网时 `data/cloud/prefetch/` 出现任务；断网后仍能完成转写并写入 outbox；恢复联网后自动上传
@@ -587,8 +590,8 @@ sudo -u meeting env MEETING_DATA_DIR=/var/lib/meeting-notes \
 [x] 聊天待办 M1 代码、服务器/PC/安卓自动测试通过（2026-11-10，114 + 23）
 [ ] 聊天待办 M0 真机验收：微信/企微通知、隐藏详情、锁屏/免打扰、HyperOS 后台
 [ ] 真实聊天样本的待办准确率/重复率/时间准确率
-[ ] 服务器部署聊天接口并备份数据库
-[ ] 本机安装 `MeetingNotesChatAgent` 计划任务
+[x] 服务器部署聊天接口并备份数据库（2026-11-10，备份 `/tmp/meeting-notes-backup-20261110-1110/`）
+[x] 本机安装 `MeetingNotesChatAgent` 计划任务（Running）
 [ ] 每日摘要 08:30 真机到达时间
 [ ] OCR 补读（Phase 3，未实现，按规格默认关闭）
 ```
