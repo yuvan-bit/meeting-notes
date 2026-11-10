@@ -56,24 +56,38 @@ object TodoPushListener {
 
     private suspend fun loop(app: MeetingApp) {
         val container = app.container
+        var since: Long? = null
         while (currentCoroutineContext().isActive) {
             if (!container.settings.isPaired || container.settings.deviceKind == "capture") {
+                since = null
                 delay(5_000)
                 continue
             }
             try {
-                var since = container.api.todoNotifications(0, 0).version
+                // 首次连接只记录当前版本，避免把历史待办当成新推送；
+                // 断网重连时保留游标，联网后补推离线期间的结果。
+                if (since == null) {
+                    since = container.api.todoNotifications(0, 0).version
+                }
                 while (currentCoroutineContext().isActive && container.settings.isPaired) {
-                    val response = container.api.todoNotifications(since, 25)
-                    since = response.version
-                    if (!response.changed) continue
+                    val currentSince = since ?: break
+                    val response = container.api.todoNotifications(currentSince, 25)
+                    if (!response.changed) {
+                        since = response.version
+                        continue
+                    }
                     val before = container.todoStore.items().map { it.id }.toSet()
                     var sync = TodoSync.sync(container.api, container.todoStore)
                     if (!sync.ok) {
                         delay(5_000)
                         sync = TodoSync.sync(container.api, container.todoStore)
                     }
-                    if (!sync.ok) continue
+                    if (!sync.ok) {
+                        // 游标不前进，稍后重试；避免失败时丢掉这条变更。
+                        delay(10_000)
+                        continue
+                    }
+                    since = response.version
                     val newItems = TodoPushSelector.newChatTodos(
                         before,
                         container.todoStore.items(),
