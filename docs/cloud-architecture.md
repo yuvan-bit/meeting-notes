@@ -179,7 +179,7 @@ Restart=always
 | GET | `/agent/chat/notifications` | inbox 通道长轮询 |
 | POST | `/agent/health` | PC 上报 Ollama/模型；队列深度由服务器统计 |
 
-聊天正文、sender、会话标题全文不写日志。`server/notify.py` 使用 `notes`/`inbox`/`todos` 三条独立通道；无 lane 的旧调用仍等价于 `notes`。聊天原文按 `captured_at` 保留 24 小时，批次元数据 30 天，待办事件 180 天，墓碑 90 天。清理在服务启动时和每小时执行一次，也可由 `python -m server.cli cleanup` 触发。
+聊天正文、sender、会话标题全文不写日志。`server/notify.py` 使用 `notes`/`inbox`/`todos` 三条独立通道；无 lane 的旧调用仍等价于 `notes`。会议回传只 bump `notes`，待办应用只 bump `todos`，两者互不唤醒。安卓 `TodoPushListener` 在 App 进程存活时长轮询 `/todos/notifications`，收到变化立即同步并通过独立的 `todo_push` 通知渠道提醒；进程被回收后没有实时推送，回退到 15 分钟同步和每日摘要。聊天原文按 `captured_at` 保留 24 小时，批次元数据 30 天，待办事件 180 天，墓碑 90 天。清理在服务启动时和每小时执行一次，也可由 `python -m server.cli cleanup` 触发。
 
 ## 6. 任务状态机
 
