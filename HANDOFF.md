@@ -355,6 +355,47 @@ Android 录音 ──分片上传──▶ FastAPI 控制面（SQLite + 文件�
 - 本机已重装任务：`MeetingNotesCloudAgent` Ready、`MeetingNotesNotifyListener` Running；`data/cloud/notify.log` 显示 18:03:44 连接成功并收到一次通知，触发代理后因用户仍在操作，未领取任务，也未启动 Ollama。
 - 测试：`pytest server/tests tests -q` → **69 passed**。
 
+### 5.16 会话待办 M1（2026-11-10）
+
+规格见 `docs/chat-todo-spec.md`。本轮在不改动会议录音链路的前提下实现了 M1 核心代码，工作分支 `feature/chat-todo-m1`；回档点：
+
+```text
+分支：backup/pre-chat-todo-20261110
+tag： pre-chat-todo-20261110
+```
+
+**服务器**
+
+- `server/db.py` 新增 `device_settings`、`device_health`、`chat_sources`、`chat_batches`、`chat_messages`、`todos`、`todo_events`，`user_version=2`；只新增表，不改现有表。
+- 新增 `/api/v1/chat/*`、`/todos/*`、`/agent/chat/*`、`/devices/health`；`/me` 返回 `device_kind/digest_enabled/capture_enabled`；配对支持可选 `device_kind=main|capture`。
+- `notify.py` 改为 `notes/inbox/todos` 三通道，旧的无 lane 调用仍等价于 notes。
+- 批次租约 180 秒、attempts≥3 失败、按 `client_batch_id` 幂等、消息精确/近似去重、动作事务应用、跨会话修改拒绝、每设备 60 批/小时限流。
+- 原文 24 小时、批次元数据 30 天、事件 180 天、墓碑 90 天、设备健康 30 天；服务启动和每小时各跑一次聊天清理，CLI `cleanup` 也会执行。
+- 聊天/待办接口不记录正文、sender、标题全文。
+
+**PC**
+
+- 新增 `app/chat/{schema,prompt,worker,store,scheduler}.py` 与 `app/chat_agent.py`（`run/once/status`）；默认模型 `qwen3.5:4b`，输出 JSON Schema + Pydantic 校验，坏 JSON 重试一次，单条非法动作丢弃，全部非法才失败。
+- 聊天 P0：长轮询 inbox，领取前获取 `processing_lock`；会议占用时写 `data/cloud/yield.request` 并等待安全点；一次最多处理 3 批。
+- `app/pipeline.py` 新增阶段级 `yield_check`/`PipelinePaused`/`resume_state`；断点保存在 `data/cloud/prefetch/<job>/pause_state.json`，恢复时跳过重复 ASR。Gradio 默认不传 yield，行为不变。
+- `CloudAgent` 优先续跑暂停任务；`CloudClient` 新增聊天批次、通知、健康接口。
+- `tools/install_agent_task.ps1` 新增 `MeetingNotesChatAgent` 计划任务（pythonw、登录启动、无 `.cmd` 闪窗）；**尚未在本机执行安装脚本**。
+
+**安卓**
+
+- 新增通知监听、解析、本地缓冲/去重、WorkManager 批量上传、来源白名单、健康上报、待办同步与分组、每日摘要、待办/采集/诊断界面、分享文本补录、采集节点模式。
+- 通知权限/监听服务只处理微信、企微（可配置额外包名）；通知详情隐藏时只计数；采集开关默认关闭，需在「设置 → 聊天待办」主动开启。
+- token 改为 Android Keystore AES-GCM 加密，读取时迁移旧明文；`allowBackup=false` 保持不变。若 Keystore 不可用会回退明文并仍可使用，排查时注意。
+- `TodoStore` 用 JSON + StateFlow；本地待同步操作按顺序推送，409 冲突以服务器为准并触发全量拉取。
+- 采集节点隐藏录音 Tab、不运行每日摘要；主手机显示采集节点和 PC 在线状态。
+
+**验证（2026-11-10）**
+
+- Python：`NO_PROXY= no_proxy= .venv/Scripts/python.exe -m pytest server/tests tests -q` → **114 passed**（含聊天批次→PC→待办端到端、租约/幂等/清理/暂停续跑）。
+- 安卓：`testDebugUnitTest` **23 passed**（通知解析、分组时区/午夜/优先级、文本归一化）；`assembleDebug`、`assembleRelease`、`lintDebug` 通过（lint 0 errors；4 个既有 warning）。
+- 说明：本机 `NO_PROXY` 含 `[::1]` 会让 httpx 0.28 解析代理失败，跑 Python 测试时需清空；Android 工程在中文路径下 JDK 17 读取 Gradle 参数文件会按 GBK 解码导致 ClassNotFoundException，单元测试使用 ASCII 盘符映射（`subst X: "<项目目录>"`，从 `X:\android` 运行）即可，构建产物不受影响。
+- **未完成**：M0 真机验证（微信/企微通知详情、锁屏、免打扰、HyperOS 后台、隐藏详情）、真实聊天样本的模型准确率、服务器部署、本机 ChatAgent 计划任务安装、08:30 实际到达时间、OCR Phase 3。上述项目不得宣称已验收。
+
 ## 6. 常用命令
 ### 测试
 
@@ -366,7 +407,15 @@ Android 录音 ──分片上传──▶ FastAPI 控制面（SQLite + 文件�
 .venv\Scripts\python.exe -m pytest tests -q
 ```
 
-最近一次结果（2026-10-30）：服务端 + PC 端共 **69 项通过**。
+最近一次结果（2026-11-10）：服务端 + PC 端共 **114 项通过**（需先清空 `NO_PROXY`）。
+
+```powershell
+# Android 单元测试（中文路径下建议先 subst 一个 ASCII 盘符）
+subst X: "<项目目录>"
+cd X:\android
+$env:JAVA_HOME = "<JDK17 目录>"
+<gradle-8.9>\bin\gradle.bat --no-daemon testDebugUnitTest assembleDebug
+```
 
 ### 本机
 
@@ -535,4 +584,11 @@ sudo -u meeting env MEETING_DATA_DIR=/var/lib/meeting-notes \
 [x] PC 空闲后 agent.log 出现「开始本地转写」，结果直接上传（2026-10-30 04:29、04:34）
 [x] 安全组放行后 tailscale ping 显示 direct（PC/手机均为 53ms 左右）
 [x] git status 中没有 data/、APK、keystore、promo/、models/ 等不应提交的内容（2026-10-30 09:25）
+[x] 聊天待办 M1 代码、服务器/PC/安卓自动测试通过（2026-11-10，114 + 23）
+[ ] 聊天待办 M0 真机验收：微信/企微通知、隐藏详情、锁屏/免打扰、HyperOS 后台
+[ ] 真实聊天样本的待办准确率/重复率/时间准确率
+[ ] 服务器部署聊天接口并备份数据库
+[ ] 本机安装 `MeetingNotesChatAgent` 计划任务
+[ ] 每日摘要 08:30 真机到达时间
+[ ] OCR 补读（Phase 3，未实现，按规格默认关闭）
 ```

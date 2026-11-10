@@ -79,7 +79,9 @@ Restart=always
 - 录音：`MediaRecorder` + 前台服务，AAC/M4A，16kHz、32kbps、单声道；支持暂停/续录。
 - 上传：WorkManager + OkHttp，8MB 分片、SHA-256、断点续传、指数退避。
 - 浏览：笔记列表、类型筛选、搜索、Markdown 渲染、附件下载、已下载离线缓存。
-- 配对：服务器地址 + 一次性配对码；token 存 Keystore 加密存储。
+- 配对：服务器地址 + 一次性配对码；token 存 Android Keystore AES-GCM 加密存储，旧明文读取时迁移。
+- 聊天待办：`NotificationListenerService` 只处理 `com.tencent.mm` / `com.tencent.wework`（可配置额外包名），按白名单标题匹配；`CaptureBuffer` 本地 JSON 去重（500 条/24h）；WorkManager 批量上传；`TodoStore` JSON + StateFlow 增量同步；`groupTodos` 是按截止时间分组的唯一显示逻辑；每日摘要用 WorkManager，不使用精确闹钟。
+- 隐私：不读取聊天历史，不自动回复/点链接，不上传截图；通知详情被隐藏时只计数不上传；采集开关默认关闭；采集节点不运行摘要。
 
 ## 4. 数据模型
 
@@ -92,8 +94,15 @@ Restart=always
 | jobs | id, recording_id, status, attempts, lease_owner, lease_expires_at, error | 任务队列 |
 | notes | job_id, content_type, topic, summary, files_json | 笔记索引 |
 | events | job_id, type, message | 审计/排障 |
+| device_settings | device_id, kind, digest_enabled, capture_enabled | main/capture/pc 角色与摘要开关 |
+| device_health | device_id, last_seen_at, 通知权限/VPN/待上传, pc_online, ollama_ok, queue_depth | 设备健康，30 天清理 |
+| chat_sources | provider, app, title, normalized_title, aliases_json, enabled | 白名单会话 |
+| chat_batches | device_id, client_batch_id, status, lease_owner, attempts, todos_created | 聊天批次与租约 |
+| chat_messages | batch_id, source_id, sender, text, posted_at, content_hash, fidelity | 聊天原文，24h 清理 |
+| todos | source_id, title, detail, assignee, due_at/due_date, status, evidence | 长期待办 |
+| todo_events | todo_id, batch_id, type | 待办审计，180 天 |
 
-时间统一存 UTC ISO8601；ID 使用 `rec_`/`job_` 前缀 + UUID hex。
+时间统一存 UTC ISO8601（保留微秒，供待办增量同步）；ID 使用 `rec_`/`job_`/`sr_`/`cb_`/`msg_`/`todo_` 前缀 + UUID hex。`PRAGMA user_version=2`；迁移只新增表/索引，不改现有表。
 
 ## 5. API v1
 
@@ -148,6 +157,29 @@ Restart=always
 
 结果文件白名单：`minutes.md`、`transcript.md`、`transcript.txt`、`transcript.srt`、
 `transcript.json`、`meta.json`。单文件上限 20MB。
+
+### 聊天待办
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/chat/batches` | 手机上传批次；`client_batch_id` 幂等；成功后 `bump('inbox')` |
+| GET | `/chat/batches/{id}` | 批次状态、错误、新建待办数 |
+| GET/POST/PATCH/DELETE | `/chat/sources` | 白名单会话管理 |
+| POST | `/chat/purge` | 删除本设备聊天原文/批次（保留待办），需 `confirm` |
+| GET | `/todos` | `scope/since/limit/cursor` 增量同步；返回 `deleted_ids` |
+| POST/PATCH/DELETE | `/todos[/{id}]` | 手动新建、编辑（LWW）、软删除 |
+| POST | `/todos/{id}/complete|reopen|dismiss` | 状态变更并写事件 |
+| GET | `/todos/notifications` | todos 通道长轮询 |
+| POST | `/devices/health` | 手机上报通知权限、VPN、待上传等 |
+| GET | `/devices/health` | 主手机读取采集节点与 PC 状态 |
+| GET | `/agent/chat/batches/next` | PC 原子领取批次，租约 180 秒 |
+| POST | `/agent/chat/batches/{id}/heartbeat` | 续租 |
+| POST | `/agent/chat/batches/{id}/result` | 回传动作 JSON；幂等 |
+| POST | `/agent/chat/batches/{id}/fail` | 失败；attempts≥3 置 failed |
+| GET | `/agent/chat/notifications` | inbox 通道长轮询 |
+| POST | `/agent/health` | PC 上报 Ollama/模型；队列深度由服务器统计 |
+
+聊天正文、sender、会话标题全文不写日志。`server/notify.py` 使用 `notes`/`inbox`/`todos` 三条独立通道；无 lane 的旧调用仍等价于 `notes`。聊天原文按 `captured_at` 保留 24 小时，批次元数据 30 天，待办事件 180 天，墓碑 90 天。清理在服务启动时和每小时执行一次，也可由 `python -m server.cli cleanup` 触发。
 
 ## 6. 任务状态机
 

@@ -13,6 +13,7 @@
 - **本机工作台**：Gradio 界面浏览资料库、上传处理、查看进度。
 - **托盘客户端**：常驻内存约 40MB；关闭工作台窗口即释放 WebUI 与浏览器窗口，再次启动只重开窗口。
 - **安卓 App**：录音/暂停/续录、前台上传与并发分片断点续传、笔记本地缓存秒开、笔记列表与搜索、Markdown 预览、附件下载、应用内检查更新。
+- **聊天待办（可选，默认关闭）**：用户主动开启通知使用权后，只读取白名单微信/企业微信会话的新通知；手机批量上传，PC 用本地小模型提取待办，按截止时间自动分组；每日 08:30 摘要。聊天原文 24 小时后删除，待办和 200 字证据长期保留。支持手动转发文本补录。
 - **空闲代理**：服务器有新音频时通过长连接立即通知电脑；电脑常驻一个轻量监听（约 28MB，无 GPU），联网时预取未转写音频到本地队列，空闲满 10 分钟、接电源、CPU/GPU 低负载时离线转写，联网后自动回传。另有 30 分钟定时拉取兜底；Ollama 只在确定开始处理任务时启动，任务结束释放。
 - **保留策略**：服务器音频最多 5GB、最多 30 天；笔记和转写稿永久保留，置顶记录不自动清理。
 
@@ -152,12 +153,13 @@ sudo -u meeting .venv/bin/python -m server.cli pair-code --role pc
 powershell -ExecutionPolicy Bypass -File tools\install_agent_task.ps1
 ```
 
-安装脚本注册两个计划任务：
+安装脚本注册三个计划任务：
 
 - `MeetingNotesCloudAgent`：每 30 分钟执行一次 `app.cloud_agent run --once`，拉取服务器未转写音频；只有判定可以开始任务且本地确实有音频时才启动 Ollama，任务结束后释放。
 - `MeetingNotesNotifyListener`：登录后常驻，保持一条服务器长连接；服务器收到新音频时立即触发一次代理。
+- `MeetingNotesChatAgent`：登录后常驻，长轮询聊天批次；会议任务运行时等待安全点，避免同时抢占 GPU。
 
-旧的 `OllamaKeepAlive` 会在安装或卸载脚本运行时自动移除。Ollama 不再开机自启，也不再每 5 分钟保活。
+旧的 `OllamaKeepAlive` 会在安装或卸载脚本运行时自动移除。Ollama 不再开机自启，也不再每 5 分钟保活。聊天代理只在你主动开启「聊天待办」并授予通知使用权后才会上传聊天消息。
 
 卸载任务：
 
@@ -234,6 +236,10 @@ sudo -u meeting .venv/bin/python -m server.cli publish-apk /path/meeting-notes.a
 | `MEETING_ASR_CHUNK_MAX_S` | `1200` | FunASR 每段最长时长（秒） |
 | `MEETING_CHUNK_CHARS` | `4000` | 长转写分段摘要的字符阈值 |
 | `MEETING_NUM_CTX` | `8192` | Ollama 上下文长度 |
+| `MEETING_CHAT_LLM` | `qwen3.5:4b` | 聊天待办提取模型 |
+| `MEETING_CHAT_TIMEZONE` | 本机时区 | 聊天提示词里的时区名，可设 `Asia/Shanghai` |
+| `MEETING_CHAT_USER_NAMES` | 空 | 逗号分隔的微信昵称，帮助判断“我” |
+| `MEETING_CHAT_USER_ALIASES` | 空 | 逗号分隔的别名 |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama 地址 |
 
 云端配置见 `/etc/meeting-notes.env`，完整 API 契约见 [docs/cloud-architecture.md](docs/cloud-architecture.md)。
@@ -262,8 +268,9 @@ pytest -q server/tests tests
 ## 数据与隐私
 
 - 本地音频、转写和纪要默认只写入 `data/`，不会上传，除非配置了云端代理。
-- 云端设备令牌保存在 `data/cloud/agent.json`；服务端只存令牌哈希。
+- 云端设备令牌保存在 `data/cloud/agent.json`；服务端只存令牌哈希。安卓端令牌使用 Android Keystore AES-GCM 加密保存，旧明文会在读取时迁移。
 - 云端音频默认 30 天后或被 LRU 清理；笔记与逐字稿不参与 5GB 配额。
+- 聊天待办默认关闭；开启后只采集用户加入白名单的会话，不读取聊天历史、不自动回复、不执行消息里的指令、不上传截图；聊天原文 24 小时内清除。请只监控自己参与的会话，并自行确认是否符合微信/企业微信条款和当地法律。
 - 项目没有遥测；除配置的云端地址外不会主动外连。
 - 录音前请确认已获得所有参与者同意，并遵守当地法律与组织规定。
 
