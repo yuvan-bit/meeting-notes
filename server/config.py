@@ -45,6 +45,17 @@ class Settings:
     port: int = 8787
     docs_enabled: bool = False
     version: str = "0.1.0"
+    chat_enabled: bool = True
+    chat_raw_retention_hours: int = 24
+    chat_batch_max_messages: int = 200
+    chat_batch_max_bytes: int = 65536
+    chat_message_max_chars: int = 4000
+    chat_batch_lease_seconds: int = 180
+    chat_max_attempts: int = 3
+    chat_rate_limit_per_hour: int = 60
+    todo_evidence_max_chars: int = 200
+    todo_title_max_chars: int = 200
+    todo_detail_max_chars: int = 1000
 
     @property
     def app_dir(self) -> Path:
@@ -94,6 +105,17 @@ class Settings:
             port=_int_env("MEETING_PORT", 8787),
             docs_enabled=_bool_env("MEETING_DOCS", False),
             version=os.environ.get("MEETING_VERSION", "0.1.0"),
+            chat_enabled=_bool_env("MEETING_CHAT_ENABLED", True),
+            chat_raw_retention_hours=max(1, _int_env("MEETING_CHAT_RAW_RETENTION_HOURS", 24)),
+            chat_batch_max_messages=max(1, _int_env("MEETING_CHAT_BATCH_MAX_MESSAGES", 200)),
+            chat_batch_max_bytes=max(1024, _int_env("MEETING_CHAT_BATCH_MAX_BYTES", 65536)),
+            chat_message_max_chars=max(100, _int_env("MEETING_CHAT_MESSAGE_MAX_CHARS", 4000)),
+            chat_batch_lease_seconds=max(30, _int_env("MEETING_CHAT_BATCH_LEASE_SECONDS", 180)),
+            chat_max_attempts=max(1, _int_env("MEETING_CHAT_MAX_ATTEMPTS", 3)),
+            chat_rate_limit_per_hour=max(1, _int_env("MEETING_CHAT_RATE_LIMIT_PER_HOUR", 60)),
+            todo_evidence_max_chars=max(20, _int_env("MEETING_TODO_EVIDENCE_MAX_CHARS", 200)),
+            todo_title_max_chars=max(20, _int_env("MEETING_TODO_TITLE_MAX_CHARS", 200)),
+            todo_detail_max_chars=max(50, _int_env("MEETING_TODO_DETAIL_MAX_CHARS", 1000)),
         )
         settings.ensure_dirs()
         return settings

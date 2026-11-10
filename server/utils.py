@@ -9,7 +9,8 @@ from typing import Any
 
 
 def utcnow() -> datetime:
-    return datetime.now(timezone.utc).replace(microsecond=0)
+    # 保留微秒：待办增量同步依赖 updated_at 严格递增。
+    return datetime.now(timezone.utc)
 
 
 def iso(value: datetime | None = None) -> str:

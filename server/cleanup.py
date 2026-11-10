@@ -31,6 +31,82 @@ def _delete_audio(
     return int(row["size_bytes"])
 
 
+def cleanup_chat(settings: Settings, conn: sqlite3.Connection | None = None) -> dict:
+    own_connection = conn is None
+    if conn is None:
+        conn = connect(settings.db_path)
+    now = utcnow()
+    now_iso = iso(now)
+    raw_cutoff = iso(now - timedelta(hours=settings.chat_raw_retention_hours))
+    batch_cutoff = iso(now - timedelta(days=30))
+    event_cutoff = iso(now - timedelta(days=180))
+    tombstone_cutoff = iso(now - timedelta(days=90))
+    health_cutoff = iso(now - timedelta(days=30))
+    stats = {
+        "chat_batches_reaped": 0,
+        "chat_batches_expired": 0,
+        "chat_batches_deleted": 0,
+        "chat_messages_deleted": 0,
+        "todo_events_deleted": 0,
+        "todos_purged": 0,
+        "device_health_deleted": 0,
+    }
+    try:
+        with conn:
+            stats["chat_batches_reaped"] = conn.execute(
+                "UPDATE chat_batches SET status='queued', lease_owner=NULL, "
+                "lease_expires_at=NULL, error='租约过期' "
+                "WHERE status='processing' AND lease_expires_at < ? AND attempts < ?",
+                (now_iso, settings.chat_max_attempts),
+            ).rowcount
+            stats["chat_batches_reaped"] += conn.execute(
+                "UPDATE chat_batches SET status='failed', lease_owner=NULL, "
+                "lease_expires_at=NULL, error='租约过期', finished_at=? "
+                "WHERE status='processing' AND lease_expires_at < ? AND attempts >= ?",
+                (now_iso, now_iso, settings.chat_max_attempts),
+            ).rowcount
+            stats["chat_batches_expired"] = conn.execute(
+                "UPDATE chat_batches SET status='expired', lease_owner=NULL, "
+                "lease_expires_at=NULL, finished_at=? "
+                "WHERE status IN ('queued','processing') AND created_at < ?",
+                (now_iso, raw_cutoff),
+            ).rowcount
+            stats["chat_messages_deleted"] = conn.execute(
+                "DELETE FROM chat_messages WHERE captured_at < ? "
+                "OR batch_id IN (SELECT id FROM chat_batches WHERE status='expired')",
+                (raw_cutoff,),
+            ).rowcount
+            old_batches = [
+                row["id"]
+                for row in conn.execute(
+                    "SELECT id FROM chat_batches WHERE created_at < ?", (batch_cutoff,)
+                ).fetchall()
+            ]
+            if old_batches:
+                placeholders = ",".join("?" for _ in old_batches)
+                conn.execute(
+                    f"UPDATE todos SET batch_id=NULL WHERE batch_id IN ({placeholders})",
+                    old_batches,
+                )
+            stats["chat_batches_deleted"] = conn.execute(
+                "DELETE FROM chat_batches WHERE created_at < ?", (batch_cutoff,)
+            ).rowcount
+            stats["todo_events_deleted"] = conn.execute(
+                "DELETE FROM todo_events WHERE created_at < ?", (event_cutoff,)
+            ).rowcount
+            stats["todos_purged"] = conn.execute(
+                "DELETE FROM todos WHERE deleted_at IS NOT NULL AND deleted_at < ?",
+                (tombstone_cutoff,),
+            ).rowcount
+            stats["device_health_deleted"] = conn.execute(
+                "DELETE FROM device_health WHERE last_seen_at < ?", (health_cutoff,)
+            ).rowcount
+        return stats
+    finally:
+        if own_connection:
+            conn.close()
+
+
 def cleanup(settings: Settings, conn: sqlite3.Connection | None = None) -> dict:
     own_connection = conn is None
     if conn is None:
@@ -141,6 +217,8 @@ def cleanup(settings: Settings, conn: sqlite3.Connection | None = None) -> dict:
             stats["warnings"].append(
                 "置顶或未完成任务占用了音频配额，暂时无法压到上限以下"
             )
+        if settings.chat_enabled:
+            stats["chat"] = cleanup_chat(settings, conn)
         return stats
     finally:
         if own_connection:

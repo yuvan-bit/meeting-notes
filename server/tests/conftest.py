@@ -44,12 +44,18 @@ def make_pairing_code(settings: Settings, role: str = "phone") -> str:
         conn.close()
 
 
-def pair(client: TestClient, settings: Settings, role: str = "phone", name: str = "test-device"):
+def pair(
+    client: TestClient,
+    settings: Settings,
+    role: str = "phone",
+    name: str = "test-device",
+    device_kind: str | None = None,
+):
     code = make_pairing_code(settings, role)
-    response = client.post(
-        "/api/v1/pair",
-        json={"code": code, "device_name": name, "role": role},
-    )
+    payload = {"code": code, "device_name": name, "role": role}
+    if device_kind is not None:
+        payload["device_kind"] = device_kind
+    response = client.post("/api/v1/pair", json=payload)
     assert response.status_code == 201, response.text
     return response.json()
 
