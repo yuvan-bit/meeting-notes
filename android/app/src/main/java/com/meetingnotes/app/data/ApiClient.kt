@@ -142,6 +142,11 @@ class ApiClient(private val settings: SettingsStore) {
             )
         )
 
+    suspend fun todoNotifications(since: Long, wait: Int = 25): TodoNotificationResponse =
+        json.decodeFromString(
+            request("/api/v1/todos/notifications?since=$since&wait=$wait")
+        )
+
     suspend fun listTodos(
         scope: String = "all",
         since: String? = null,

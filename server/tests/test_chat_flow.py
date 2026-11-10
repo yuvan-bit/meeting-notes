@@ -11,7 +11,13 @@ from server.db import connect, init_db
 from server.main import create_app
 from server.utils import iso, utcnow
 
-from .conftest import auth, pair
+from .conftest import (
+    auth,
+    complete,
+    create_recording,
+    pair,
+    upload_all_chunks,
+)
 
 
 def test_db_migration_is_idempotent(settings: Settings) -> None:
@@ -470,6 +476,32 @@ def test_invalid_times_are_rejected(client: TestClient, settings: Settings) -> N
         client_batch_id="batch-bad-posted",
     )
     assert response.status_code == 400
+
+
+def test_todo_push_lane_is_separate_from_notes(
+    client: TestClient, settings: Settings
+) -> None:
+    phone, pc = _devices(client, settings)
+    _upload(client, phone["token"], [_message()])
+    batch = _next(client, pc["token"]).json()
+    notes_before = notify.current_version("notes")
+    todos_before = notify.current_version("todos")
+    _result(
+        client,
+        pc["token"],
+        batch["batch_id"],
+        [_create_action(batch["messages"][0]["id"])],
+    )
+    assert notify.current_version("todos") > todos_before
+    assert notify.current_version("notes") == notes_before
+
+    data = b"meeting audio bytes"
+    recording = create_recording(client, phone["token"], data)
+    upload_all_chunks(client, phone["token"], recording, data)
+    todos_before_recording = notify.current_version("todos")
+    complete(client, phone["token"], recording["recording_id"])
+    assert notify.current_version("todos") == todos_before_recording
+    assert notify.current_version("notes") > notes_before
 
 
 def test_permissions_limits_and_disabled(tmp_path: Path) -> None:

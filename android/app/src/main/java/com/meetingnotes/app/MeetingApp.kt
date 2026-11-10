@@ -21,6 +21,7 @@ import com.meetingnotes.app.data.chat.ChatSourceStore
 import com.meetingnotes.app.notify.DailyDigestScheduler
 import com.meetingnotes.app.recording.RecordingController
 import com.meetingnotes.app.sync.ChatMaintenanceScheduler
+import com.meetingnotes.app.sync.TodoPushListener
 import com.meetingnotes.app.update.UpdateController
 
 class AppContainer(context: Context) {
@@ -47,6 +48,7 @@ class MeetingApp : Application() {
         if (container.settings.digestEnabled) {
             DailyDigestScheduler.schedule(this)
         }
+        TodoPushListener.start(this)
     }
 }
 
@@ -54,10 +56,12 @@ object Notifications {
     const val CHANNEL_RECORDING = "recording"
     const val CHANNEL_UPLOAD = "upload"
     const val CHANNEL_DIGEST = "todo_digest"
+    const val CHANNEL_TODO_PUSH = "todo_push"
     const val RECORDING_ID = 1001
     const val UPLOAD_ID = 1002
     const val STATUS_ID = 1003
     const val DIGEST_ID = 1004
+    const val TODO_PUSH_ID = 1005
 
     fun createChannels(context: Context) {
         val manager = NotificationManagerCompat.from(context)
@@ -82,6 +86,45 @@ object Notifications {
                 .setDescription("每日待办提醒")
                 .build()
         )
+        manager.createNotificationChannel(
+            NotificationChannelCompat.Builder(
+                CHANNEL_TODO_PUSH,
+                NotificationManagerCompat.IMPORTANCE_DEFAULT,
+            )
+                .setName("待办更新")
+                .setDescription("电脑处理完聊天后推送的新待办，独立于会议通知")
+                .build()
+        )
+    }
+
+    fun todoPush(context: Context, title: String, text: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pending = PendingIntent.getActivity(
+            context,
+            TODO_PUSH_ID,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_TODO_PUSH)
+            .setSmallIcon(R.drawable.ic_mic)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+            .build()
+        runCatching {
+            NotificationManagerCompat.from(context).notify(TODO_PUSH_ID, notification)
+        }
     }
 
     fun todoDigest(context: Context, text: String) {

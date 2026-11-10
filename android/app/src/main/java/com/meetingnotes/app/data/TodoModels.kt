@@ -34,6 +34,12 @@ data class TodoItem(
 )
 
 @Serializable
+data class TodoNotificationResponse(
+    val version: Long = 0,
+    val changed: Boolean = false,
+)
+
+@Serializable
 data class TodoPage(
     val items: List<TodoItem> = emptyList(),
     @SerialName("deleted_ids") val deletedIds: List<String> = emptyList(),
