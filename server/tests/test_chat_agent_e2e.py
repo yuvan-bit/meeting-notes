@@ -13,6 +13,7 @@ import uvicorn
 
 from app.chat.worker import ChatWorker
 from app.chat_agent import ChatAgent, ChatAgentSettings
+from app.cloud.idle import IdleStatus
 from server.config import Settings
 from server.db import connect, init_db
 from server.main import create_app
@@ -121,6 +122,9 @@ def test_chat_agent_full_roundtrip(
         }
         return FakeResponse(jsonlib.dumps(result, ensure_ascii=False))
 
+    monkeypatch.setattr(
+        "app.chat_agent.evaluate_idle", lambda settings: IdleStatus()
+    )
     monkeypatch.setattr("app.chat_agent.ollama_running", lambda: False)
     monkeypatch.setattr("app.chat_agent.ensure_ollama", lambda: True)
     monkeypatch.setattr("app.chat_agent.stop_ollama", lambda: True)

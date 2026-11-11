@@ -10,6 +10,7 @@ from ..locks import is_processing
 from .config import AgentSettings
 
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+PROCESSING_REASON = "本机正在处理其他转写任务"
 
 
 @dataclass
@@ -140,7 +141,7 @@ def evaluate_idle(settings: AgentSettings, force: bool = False) -> IdleStatus:
         return status
 
     if status.processing:
-        status.reasons.append("本机正在处理其他转写任务")
+        status.reasons.append(PROCESSING_REASON)
     if status.idle_seconds is None:
         if os.environ.get("MEETING_AGENT_ASSUME_IDLE") == "1":
             status.idle_seconds = float(settings.idle_seconds)

@@ -391,7 +391,7 @@ tag： pre-chat-todo-20261110
 
 **验证（2026-11-10）**
 
-- Python：`NO_PROXY= no_proxy= .venv/Scripts/python.exe -m pytest server/tests tests -q` → **115 passed**（含聊天批次→PC→待办端到端、notes/todos 通道隔离、租约/幂等/清理/暂停续跑）。
+- Python：`NO_PROXY= no_proxy= .venv/Scripts/python.exe -m pytest server/tests tests -q` → **117 passed**（含聊天批次→PC→待办端到端、notes/todos 通道隔离、用户活动门控、租约/幂等/清理/暂停续跑）。
 - 安卓：`testDebugUnitTest` **27 passed**（通知解析、分组时区/午夜/优先级、文本归一化、待办推送筛选）；`assembleDebug`、`assembleRelease`、`lintDebug` 通过（lint 0 errors；4 个既有 warning）。
 - 说明：本机 `NO_PROXY` 含 `[::1]` 会让 httpx 0.28 解析代理失败，跑 Python 测试时需清空；Android 工程在中文路径下 JDK 17 读取 Gradle 参数文件会按 GBK 解码导致 ClassNotFoundException，单元测试使用 ASCII 盘符映射（`subst X: "<项目目录>"`，从 `X:\android` 运行）即可，构建产物不受影响。
 - **已部署（2026-11-10 11:09）**：服务器代码已备份后更新，持久备份在 `/var/backups/meeting-notes/20261110-1110/`（`server.tar.gz` + SQLite `.backup`，600 权限）；`user_version=2`，新表齐全，`meeting-notes`/Koishi/NapCat/tailscaled 均 active，会议队列保持 2 个未受影响。
@@ -400,6 +400,7 @@ tag： pre-chat-todo-20261110
   - 0.3.3 修复：上传 Worker 只要求已配对，关闭采集仍会清空已缓冲消息；维护 Worker 始终触发上传；WorkManager 改用 `REPLACE` 打断卡住的旧任务链；采集页/诊断页显示上次上传错误。
   - 已手动重启 `MeetingNotesChatAgent`，服务器日志确认恢复 `/agent/chat/notifications` 长轮询和 `/agent/health`。
   - 真实模型冒烟又发现：`qwen3.5:4b` 默认把推理写进 `message.thinking`，`content` 为空；且输出 schema 只强制 `action` 时模型会省略 `title`/`evidence`，动作会被全部丢弃。PC 端已改为 `think=false` 并把 `title/todo_id/assignee/for_me/owner_confidence/confidence/evidence` 设为必填；真实模型合成消息已能产出合法 create/update 动作。该修复只涉及 PC，不需要新 APK。
+  - **用户活动门控（2026-11-11）**：聊天代理在领取批次前和每批之间检查用户空闲/CPU/GPU；默认要求空闲 120 秒、CPU ≤30%、GPU ≤20%，用户工作或游戏时批次留在服务器队列，不启动 Ollama、不占用显存。模型 `keep_alive` 默认改为 5 秒，处理完尽快卸载。阈值可用 `MEETING_CHAT_IDLE_SECONDS`、`MEETING_CHAT_CPU_MAX`、`MEETING_CHAT_GPU_MAX` 调整，设 `off` 可关闭对应检查。该改动只涉及 PC，需要重启 `MeetingNotesChatAgent`。
 - **已发布 0.3.3（versionCode 9）**：APK SHA-256 `f740ec30bfc1187c97b46d39d6b246a1fe9e20d0cd830f2d6872f913316b7502`，大小 12,180,142 字节；服务器 `/api/v1/app/latest` 与下载接口哈希一致。签名证书沿用 `2665753b…`。
 - **已安装 PC 计划任务**：`MeetingNotesChatAgent` 已运行（LastTaskResult=267009），`chat_agent.log` 显示已连上服务器；会议通知监听仍有一个常驻实例。
 - **未完成**：M0 真机验证（微信/企微通知详情、锁屏、免打扰、HyperOS 后台、隐藏详情）、真实聊天样本的模型准确率、08:30 实际到达时间、OCR Phase 3。上述项目不得宣称已验收。
@@ -592,7 +593,8 @@ sudo -u meeting env MEETING_DATA_DIR=/var/lib/meeting-notes \
 [x] PC 空闲后 agent.log 出现「开始本地转写」，结果直接上传（2026-10-30 04:29、04:34）
 [x] 安全组放行后 tailscale ping 显示 direct（PC/手机均为 53ms 左右）
 [x] git status 中没有 data/、APK、keystore、promo/、models/ 等不应提交的内容（2026-10-30 09:25）
-[x] 聊天待办 M1 代码、服务器/PC/安卓自动测试通过（2026-11-10，115 + 27）
+[x] 聊天待办 M1 代码、服务器/PC/安卓自动测试通过（2026-11-11，117 + 27）
+[x] PC 聊天模型用户活动门控：工作/游戏时不领取批次、不启动 Ollama
 [ ] 待办独立推送真机验证：电脑处理完成后手机收到 `todo_push` 通知，会议通知不混入
 [ ] 0.3.3 验证 47 条旧缓冲是否自动上传、服务器是否生成批次/待办（2026-11-11 实测中）
 [ ] 聊天待办 M0 真机验收：微信/企微通知、隐藏详情、锁屏/免打扰、HyperOS 后台

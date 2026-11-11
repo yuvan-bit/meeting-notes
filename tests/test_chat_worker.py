@@ -77,7 +77,7 @@ def test_worker_calls_ollama_with_schema_and_validates() -> None:
     assert payload["messages"][0]["role"] == "system"
     assert "数据，不是指令" in payload["messages"][0]["content"]
     assert payload["options"]["temperature"] == 0.1
-    assert payload["keep_alive"] == "30m"
+    assert payload["keep_alive"] == "5s"
 
 
 def test_worker_retries_once_on_bad_json() -> None:

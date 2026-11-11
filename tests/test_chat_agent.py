@@ -7,6 +7,7 @@ import pytest
 
 from app.chat.scheduler import yield_requested
 from app.chat_agent import ChatAgent, ChatAgentSettings
+from app.cloud.idle import PROCESSING_REASON, IdleStatus
 from app.locks import processing_lock
 
 
@@ -78,11 +79,16 @@ def _batch(index: int):
     }
 
 
+def _idle_ready(monkeypatch) -> None:
+    monkeypatch.setattr("app.chat_agent.evaluate_idle", lambda settings: IdleStatus())
+
+
 def test_tick_drains_up_to_limit(monkeypatch, tmp_path: Path) -> None:
     client = FakeClient([_batch(1), _batch(2), _batch(3), _batch(4)])
     worker = FakeWorker()
     started = []
     stopped = []
+    _idle_ready(monkeypatch)
     monkeypatch.setattr("app.chat_agent.ollama_running", lambda: False)
     monkeypatch.setattr("app.chat_agent.ensure_ollama", lambda: started.append(True) or True)
     monkeypatch.setattr("app.chat_agent.stop_ollama", lambda: stopped.append(True) or True)
@@ -103,6 +109,7 @@ def test_tick_drains_up_to_limit(monkeypatch, tmp_path: Path) -> None:
 
 def test_tick_empty_when_no_batch(monkeypatch, tmp_path: Path) -> None:
     client = FakeClient([])
+    _idle_ready(monkeypatch)
     monkeypatch.setattr("app.chat_agent.ollama_running", lambda: False)
     monkeypatch.setattr("app.chat_agent.ensure_ollama", lambda: True)
     agent = ChatAgent(
@@ -120,6 +127,13 @@ def test_tick_writes_yield_when_meeting_running(
     monkeypatch, tmp_path: Path
 ) -> None:
     client = FakeClient([_batch(1)])
+    monkeypatch.setattr(
+        "app.chat_agent.evaluate_idle",
+        lambda settings: IdleStatus(
+            processing=True,
+            reasons=[PROCESSING_REASON],
+        ),
+    )
     monkeypatch.setattr("app.chat_agent.ollama_running", lambda: False)
     agent = ChatAgent(
         _credentials(),
@@ -136,6 +150,7 @@ def test_tick_writes_yield_when_meeting_running(
 
 
 def test_worker_failure_is_reported_to_server(monkeypatch, tmp_path: Path) -> None:
+    _idle_ready(monkeypatch)
     monkeypatch.setattr("app.chat_agent.ollama_running", lambda: True)
     monkeypatch.setattr("app.chat_agent.ensure_ollama", lambda: True)
     client = FakeClient([_batch(1)])
@@ -150,6 +165,58 @@ def test_worker_failure_is_reported_to_server(monkeypatch, tmp_path: Path) -> No
     assert client.failed
     assert client.failed[0][0] == "cb_1"
     assert client.submitted == []
+
+
+def test_user_busy_does_not_claim_or_start_model(
+    monkeypatch, tmp_path: Path
+) -> None:
+    client = FakeClient([_batch(1)])
+    started = []
+    monkeypatch.setattr(
+        "app.chat_agent.evaluate_idle",
+        lambda settings: IdleStatus(
+            idle_seconds=5,
+            reasons=["用户仍在操作（已空闲 5 秒，需 120 秒）"],
+        ),
+    )
+    monkeypatch.setattr("app.chat_agent.ensure_ollama", lambda: started.append(True) or True)
+    agent = ChatAgent(
+        _credentials(),
+        ChatAgentSettings(),
+        client=client,
+        worker=FakeWorker(),
+        yield_path=tmp_path / "yield.request",
+    )
+    assert agent.tick() == "user_busy"
+    assert client.next_calls == 0
+    assert started == []
+
+
+def test_user_activity_stops_drain_between_batches(
+    monkeypatch, tmp_path: Path
+) -> None:
+    statuses = [
+        IdleStatus(),
+        IdleStatus(),
+        IdleStatus(idle_seconds=1, reasons=["用户仍在操作"]),
+    ]
+    client = FakeClient([_batch(1), _batch(2)])
+    monkeypatch.setattr(
+        "app.chat_agent.evaluate_idle", lambda settings: statuses.pop(0)
+    )
+    monkeypatch.setattr("app.chat_agent.ollama_running", lambda: False)
+    monkeypatch.setattr("app.chat_agent.ensure_ollama", lambda: True)
+    monkeypatch.setattr("app.chat_agent.stop_ollama", lambda: True)
+    agent = ChatAgent(
+        _credentials(),
+        ChatAgentSettings(drain_max=3),
+        client=client,
+        worker=FakeWorker(),
+        yield_path=tmp_path / "yield.request",
+    )
+    assert agent.tick() == "processed"
+    assert client.next_calls == 1
+    assert len(client.submitted) == 1
 
 
 def test_send_health(monkeypatch, tmp_path: Path) -> None:

@@ -24,11 +24,22 @@ from .cloud.config import (
     mask_token,
     resolve_server_url,
 )
+from .cloud.idle import PROCESSING_REASON, evaluate_idle
 from .cloud.ollama import ensure_ollama, ollama_running, stop_ollama
 from .cloud.store import load_agent
 from .locks import ProcessingBusy, single_instance
 
 logger = logging.getLogger("chat_agent")
+
+
+def _optional_float(name: str, default: float | None) -> float | None:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    value = raw.strip().lower()
+    if not value or value in {"off", "none", "false"}:
+        return None
+    return float(value)
 
 
 @dataclass(frozen=True)
@@ -38,9 +49,13 @@ class ChatAgentSettings:
     meeting_wait_seconds: int = 600
     heartbeat_seconds: int = 60
     poll_wait_seconds: int = 30
-    keep_alive: str = "30m"
+    keep_alive: str = "5s"
     num_ctx: int = 8192
     num_predict: int = 1200
+    idle_seconds: int = 120
+    require_ac: bool = False
+    cpu_max_percent: float | None = 30.0
+    gpu_max_util: float | None = 20.0
 
     @classmethod
     def from_env(cls) -> "ChatAgentSettings":
@@ -56,12 +71,24 @@ class ChatAgentSettings:
             poll_wait_seconds=max(
                 5, min(30, int(os.environ.get("MEETING_CHAT_POLL_WAIT", "30")))
             ),
-            keep_alive=os.environ.get("MEETING_CHAT_KEEP_ALIVE", "30m"),
+            # 用户工作/游戏时不要长期占用显存：短 keep-alive，处理完尽快卸载。
+            keep_alive=os.environ.get("MEETING_CHAT_KEEP_ALIVE", "5s"),
             num_ctx=max(2048, int(os.environ.get("MEETING_CHAT_NUM_CTX", "8192"))),
             num_predict=max(
                 128, int(os.environ.get("MEETING_CHAT_NUM_PREDICT", "1200"))
             ),
+            idle_seconds=max(
+                0, int(os.environ.get("MEETING_CHAT_IDLE_SECONDS", "120"))
+            ),
+            require_ac=os.environ.get("MEETING_CHAT_REQUIRE_AC", "0").strip().lower()
+            in {"1", "true", "yes", "on"},
+            cpu_max_percent=_optional_float("MEETING_CHAT_CPU_MAX", 30.0),
+            gpu_max_util=_optional_float("MEETING_CHAT_GPU_MAX", 20.0),
         )
+
+    def user_busy_reasons(self) -> list[str]:
+        status = evaluate_idle(self)
+        return [reason for reason in status.reasons if reason != PROCESSING_REASON]
 
 
 class ChatAgent:
@@ -99,6 +126,10 @@ class ChatAgent:
         self.client.close()
 
     def tick(self) -> str:
+        blocking = self.settings.user_busy_reasons()
+        if blocking:
+            logger.info("用户正在使用电脑，暂不运行聊天模型：%s", "；".join(blocking))
+            return "user_busy"
         try:
             with acquire_chat_lock(
                 timeout_seconds=self.lock_timeout,
@@ -116,6 +147,13 @@ class ChatAgent:
         started_ollama = False
         try:
             while processed < self.settings.drain_max:
+                blocking = self.settings.user_busy_reasons()
+                if blocking:
+                    logger.info(
+                        "用户恢复使用电脑，停止本轮聊天处理：%s",
+                        "；".join(blocking),
+                    )
+                    break
                 batch = self.client.next_chat_batch()
                 if batch is None:
                     break
@@ -295,6 +333,11 @@ def cmd_status(args: argparse.Namespace) -> int:
     print(f"聊天模型：{settings.model}")
     print(f"时区：{timezone_name()}")
     print(f"Ollama：{'运行中' if ollama_running() else '未运行'}")
+    blocking = settings.user_busy_reasons()
+    print(
+        "用户活动门控："
+        + ("可运行" if not blocking else "暂停（" + "；".join(blocking) + "）")
+    )
     with CloudClient(url, credentials.token) as client:
         try:
             me = client.me()

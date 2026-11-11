@@ -29,7 +29,7 @@ class ChatWorker:
         model: str,
         *,
         base_url: str | None = None,
-        keep_alive: str = "30m",
+        keep_alive: str = "5s",
         num_ctx: int = 8192,
         num_predict: int = 1200,
         timeout: float = 180.0,

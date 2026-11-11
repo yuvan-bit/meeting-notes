@@ -240,6 +240,11 @@ sudo -u meeting .venv/bin/python -m server.cli publish-apk /path/meeting-notes.a
 | `MEETING_CHAT_TIMEZONE` | 本机时区 | 聊天提示词里的时区名，可设 `Asia/Shanghai` |
 | `MEETING_CHAT_USER_NAMES` | 空 | 逗号分隔的微信昵称，帮助判断“我” |
 | `MEETING_CHAT_USER_ALIASES` | 空 | 逗号分隔的别名 |
+| `MEETING_CHAT_IDLE_SECONDS` | `120` | 聊天模型要求的用户空闲秒数 |
+| `MEETING_CHAT_CPU_MAX` | `30` | CPU 占用超过该值时不跑聊天模型；`off` 关闭 |
+| `MEETING_CHAT_GPU_MAX` | `20` | GPU 占用超过该值时不跑聊天模型；`off` 关闭 |
+| `MEETING_CHAT_REQUIRE_AC` | `0` | 是否要求接通电源 |
+| `MEETING_CHAT_KEEP_ALIVE` | `5s` | 模型驻留时间，处理完尽快释放显存 |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama 地址 |
 
 云端配置见 `/etc/meeting-notes.env`，完整 API 契约见 [docs/cloud-architecture.md](docs/cloud-architecture.md)。
