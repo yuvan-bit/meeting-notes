@@ -1,6 +1,16 @@
 # 会议记录开发交接
 
-2026-12-15，基于 2183173 的工作区改动，尚未提交 Git。Android 0.4.2 已发布到应用内更新，主服务沿用 0.4.0 部署。先核对 git status，保留已有修改。用户允许并行分工、旧录音本地测试。同一台小米主手机采集并提醒，超级岛申请暂缓。不要读取网页凭据或将私人录音、逐字稿提交给外部模型。
+2026-12-16，Android 0.4.3 已发布到应用内更新；服务端代码与数据库沿用原部署。先核对 git status，保留已有修改。用户允许并行分工、旧录音本地测试。同一台小米主手机采集并提醒，超级岛申请暂缓。不要读取网页凭据或将私人录音、逐字稿提交给外部模型。
+
+## Android 0.4.3 已发布，2026-12-16 01:12（北京时间）
+
+- 通过现有应用更新服务发布 versionCode 13。`dist/会议记录-0.4.3-release.apk` 共 31855384 字节，SHA-256 为 bcd0a33bec44aec757af03cf7048edc371423b3dcfad899f5675a1ad84dfe7bf，签名与 0.4.2 相同（证书 SHA-256 2665753b688608fd885b4aee2b9175e61a564bdad49b8004f72dd183a1487f49）。0.4.2 的 APK 与 latest.json 已备份到 `/var/lib/meeting-notes/backups/pre-043-20261216/` 并校验，发布脚本在 `tmp/release043-publish.sh`。
+- 0.4.3 内容：课表导入新增「企微扫码登录教务系统」（应用内 WebView 打开学校教务页，用户自行登录，手动点识别才读取当前表格，进入预览）和「识别课表长截图」（本机 PP-OCRv4 + ONNX Runtime，长图分条解码，按表格线推断星期/节次/周次，仅在点识别后提供结果）；课程明细支持「节次」列并勾选后逐行填写学校作息，只有节次时自动展开填写框；识别结果可修改后再预览、返回修改保留编辑、确认导入/替换，课表仅存本机。OCR 模型随包约 10.6 MB。
+- 为控制安装包体积，`defaultConfig` 增加 `ndk.abiFilters = ["arm64-v8a"]`（onnxruntime 自带四种 ABI，全量约 63 MB，限制后 31.9 MB）。ADB 确认主手机 2510DRK44C 为 arm64-v8a。若以后要支持 32 位设备或 x86 模拟器，需先移除该限制。
+- 验证：Android 75 项 JVM 测试全部通过（`tmp/build-043.log`，13 个测试类；含 AcademicScreenshotTest 的 OCR 离线识别、真实长截图回放、节次导入）。Python 250 项通过、1 项跳过（`tmp/regression-043.log`）。APK 用 aapt2 确认包名 com.meetingnotes.app、versionCode 13、versionName 0.4.3。
+- 发布后验证：经 Tailscale `https://meeting-server.taile31a22.ts.net` 读取 `/api/v1/app/latest` 返回 0.4.3；`/health` ok；服务 meeting-notes、meeting-wechat、meeting-wechat-inbox、napcat 均 active、NRestarts=0，未重启未改配置。更新服务只替换了 `latest.apk` 与 `latest.json`。
+- 服务端代码未更新：本地 `server/routers/agent_chat.py` 比线上多只读接口 `GET /api/v1/agent/chat/review`，线上仍返回 404；手机 0.4.3 不调用该接口。其余 server 文件与部署一致，`deploy/install-server.sh` 本地与线上不同（补采相关安装），均留待单独验证后部署。暂存目录 `/opt/meeting-notes/.release-043-20261216/`。
+- 手机状态：ADB 只读确认已安装 0.4.2；本次未通过 ADB 强制安装 0.4.3，待用户在「设置 → 应用更新」检查更新（Tailscale 需在线）。01:14 查看 Tailscale 时 redmi-k90 显示 offline、上次约 4 小时前。真机待测：长截图 OCR 的合并单元格/缺失分隔线/同节次多门课/单双周、教务网页扫码登录与列表提取、节次作息导入、预览后返回修改、确认保存与回读、冲突提示、深色模式与字体放大下的布局。旧版 0.4.2 的课表导入回归也可顺手核对。
 
 ## Android 0.4.2 已发布，2026-12-15
 
@@ -48,9 +58,11 @@ $env:NO_PROXY = 'localhost,127.0.0.1,::1'
 & .venv/Scripts/python.exe -B -m pytest -q -p no:cacheprovider tests server/tests --tb=short
 ~~~
 
-真机 Android 17、澎湃 OS 4，ADB 已授权，旧应用通知使用权和监听服务正常。安装独立测试 APK 返回 INSTALL_FAILED_USER_RESTRICTED，未修改系统设置、未卸载或覆盖旧应用。手机仍为 0.3.3。
+真机 Android 17、澎湃 OS 4，ADB 已授权，旧应用通知使用权和监听服务正常。安装独立测试 APK 返回 INSTALL_FAILED_USER_RESTRICTED，未修改系统设置、未卸载或覆盖旧应用。当时手机仍为 0.3.3；2026-12-16 已确认更新到 0.4.2，见开头。
 
 ## 下轮优先事项
+
+先完成 Android 0.4.3 真机实测：长截图 OCR、教务网页扫码登录后识别列表、按节次作息导入、预览后返回修改、确认保存并重新进入核对、冲突与异常提示。手机 Tailscale 当时离线，更新前先连上。若需 x86 模拟器或 32 位设备，再评估 ABI 限制；APK 约 31.9 MB 属预期（OCR 模型与 onnxruntime）。
 
 手机允许安装后，用独立包验证旧缓存迁移、500 条入库和重放、离线更正和任务重载。先核对 X 盘映射指向此项目。中文路径直接运行 Gradle 曾导致测试类加载失败。未映射时可从项目根目录用 subst.exe X: (Get-Location).Path 临时映射，已有其他映射时换空闲盘符。
 

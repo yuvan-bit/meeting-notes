@@ -36,6 +36,10 @@ android {
         targetSdk = 35
         versionCode = 13
         versionName = "0.4.3"
+        // OCR 依赖的 onnxruntime 自带四种 ABI；本应用只装在这台 arm64 主力手机上，避免安装包膨胀到约 63 MB。
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     // The device replay runner requires a separate sandbox and never runs against the installed app.
