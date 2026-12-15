@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from .transcriber import create_transcriber
+from .transcriber import TranscriptionError, create_transcriber, silent_pcm16
 
 
 def _load_chunks(args: argparse.Namespace) -> list[dict]:
@@ -29,12 +29,16 @@ def main() -> int:
     args = parser.parse_args()
 
     chunks = _load_chunks(args)
+    audible = [(idx, chunk) for idx, chunk in enumerate(chunks, 1)
+               if not silent_pcm16(Path(chunk["path"]))]
+    if not audible:
+        raise TranscriptionError("录音全程静音，无法转写。请检查麦克风权限及录音时是否有其他应用占用麦克风。")
     transcriber = create_transcriber(args.device)
     merged = []
     try:
         device = transcriber.load(lambda message: print(message, flush=True))
         total = len(chunks)
-        for position, chunk in enumerate(chunks, start=1):
+        for position, chunk in audible:
             print(f"[{position}/{total}] 转写第 {position} 段…", flush=True)
             segments = transcriber.transcribe(Path(chunk["path"]), args.hotwords)
             offset = int(chunk.get("offset_ms") or 0)
@@ -49,7 +53,7 @@ def main() -> int:
         transcriber.release()
 
     payload = {
-        "device": device,
+        "device": transcriber.device or device,
         "engine": transcriber.engine_name,
         "chunks": len(chunks),
         "segments": [segment.to_dict() for segment in merged],

@@ -9,7 +9,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from ..chat_common import (
     ensure_device_settings,
     serialize_message,
-    serialize_todo,
 )
 from ..config import Settings
 from ..deps import get_db, get_settings, require_pc
@@ -51,6 +50,32 @@ def _batch_sources(
             f"SELECT * FROM chat_sources WHERE id IN ({placeholders})", source_ids
         ).fetchall()
     return messages, sources, {row["id"]: row["source_id"] for row in messages}
+
+
+@router.get("/agent/chat/review")
+def review_chat(
+    response: Response,
+    hours: int = Query(default=6, ge=1, le=24),
+    device: dict = Depends(require_pc),
+    db: sqlite3.Connection = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+):
+    """Read an explicit review window without taking leases or changing any task."""
+    response.headers["Cache-Control"] = "no-store"
+    if not settings.chat_enabled:
+        raise HTTPException(status_code=403, detail="聊天功能已关闭")
+    now = utcnow()
+    start = iso(now - timedelta(hours=min(hours, settings.chat_raw_retention_hours)))
+    rows = db.execute(
+        "SELECT s.app, s.title, m.sender, m.text, m.posted_at, m.posted_at_source, "
+        "m.captured_at, m.possibly_truncated FROM chat_messages m "
+        "JOIN chat_sources s ON s.id=m.source_id AND s.enabled=1 "
+        "JOIN devices d ON d.id=m.device_id AND d.revoked=0 AND d.role='phone' "
+        "JOIN chat_batches b ON b.id=m.batch_id AND b.status!='expired' "
+        "WHERE m.captured_at BETWEEN ? AND ? ORDER BY m.captured_at DESC, m.rowid DESC LIMIT 201",
+        (start, iso(now)),
+    ).fetchall()
+    return {"messages": [dict(r) for r in reversed(rows[:200])], "limited": len(rows) > 200}
 
 
 @router.get("/agent/chat/batches/next")
@@ -175,7 +200,7 @@ def heartbeat(
 
 
 @router.post("/agent/chat/batches/{batch_id}/result")
-async def submit_result(
+def submit_result(
     batch_id: str,
     request: Request,
     payload: ChatResultIn,
@@ -189,6 +214,8 @@ async def submit_result(
     if len(payload.model_dump_json().encode("utf-8")) > MAX_RESULT_BYTES:
         raise HTTPException(status_code=413, detail="结果超过大小上限")
 
+    # Serialize lease validation and result application with phone task writes.
+    db.execute("BEGIN IMMEDIATE")
     batch = db.execute("SELECT * FROM chat_batches WHERE id=?", (batch_id,)).fetchone()
     if batch is None:
         raise HTTPException(status_code=404, detail="批次不存在")
@@ -217,6 +244,7 @@ async def submit_result(
             device_id=device["id"],
             dominant_source_id=dominant,
             message_sources=message_sources,
+            messages=messages,
             actions=payload.actions,
             allowed_source_ids=allowed_sources,
         )

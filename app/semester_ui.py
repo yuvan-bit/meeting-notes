@@ -1,0 +1,130 @@
+"""Local semester and cross-notification workspace."""
+from __future__ import annotations
+
+import gradio as gr
+
+from . import review_flow, semester_files, semester_workflow as flow, wecom_inbox, wechat_window
+from .web_summary import PROVIDERS
+
+SAMPLE = """课程,星期,周次,开始,结束,地点,教师
+线性代数,周一,1-16,08:00,09:40,A101,李老师
+物理实验,周三,1-16单周,14:00,15:40,B302,陈老师
+工程制图,周五,1-7、9-16,10:00,11:40,C205,王老师"""
+FORMAT = """请把整学期课表整理为纯 TSV，保留单双周、停课周和不同教室，逐项核对原表，勿按照一周推断全部学期。每行一门课程的一种时间和地点组合。表头为 课程、星期、周次、开始、结束、地点、教师，用制表符分隔列。星期写一至日，周次示例 1-16单周 或 1-6、9-16。时间为 HH:MM。只有节次时用“节次”列代替开始、结束，例如 1-2，不要猜作息。未知教师或地点保留空列。无法确定的课程请另列待核对项，不得补造。不要输出学号和个人资料。"""
+
+
+def guard(fn):
+    def run(*values):
+        try:
+            return fn(*values)
+        except ValueError as error:
+            raise gr.Error(str(error)) from None
+    return run
+
+
+def mount(open_provider):
+    with gr.Tab('学期课表与通知核对', id='semester'):
+        gr.Markdown('''### 一次导入整学期
+按北京时间展开。先填写校历第一周的周一，再选文件、读取企微日程或粘贴整表。''')
+        with gr.Row():
+            first = gr.Textbox(label='第一周的周一', placeholder='2026-09-07')
+            weeks = gr.Number(label='教学周数', value=18, minimum=1, maximum=53, precision=0)
+        file = gr.File(label='单张工作表 · 读取后替换下方编辑区', file_types=['.csv','.tsv','.txt','.xlsx'], type='filepath')
+        snapshots = gr.State({})
+        with gr.Accordion('可选 · 已授权的企业微信日程', open=False):
+            gr.Markdown('需要本机官方 wecom-cli 授权。按学期分段查询，保留实际返回的北京时间单日日程。重新读取会替换编辑区，独立教务小程序需另行导出。')
+            fetch = gr.Button('读取企微整学期日程并比较本页上次结果')
+            diff = gr.Textbox(label='变动核对', interactive=False)
+        table = gr.Textbox(label='课表原文 · 一行一个上课规律，检查后可编辑', lines=6, placeholder=SAMPLE, buttons=['copy'], interactive=True)
+        with gr.Accordion('横排表格、截图和节次表怎么用', open=False):
+            gr.Textbox(value=FORMAT, label='复制给网页 AI，另附可外发的课表，核对后把结果粘回编辑区', buttons=['copy'], interactive=False)
+            example = gr.Button('用虚构课表替换编辑区')
+        periods = gr.Textbox(label='只有节次时填写学校作息，每行 节次,开始,结束', placeholder='''1,08:00,08:45
+2,08:55,09:40''', lines=2)
+        inputs = [first, weeks, table, periods]
+        digest = gr.State('')
+        scan = gr.Button('展开学期并检查冲突', variant='primary')
+        result = gr.Textbox(label='逐次核对', lines=5, max_lines=10, interactive=False)
+        save = gr.Button('确认课表，导出手机 JSON 和日历 ICS')
+        files = gr.File(label='JSON 用于应用内查看，ICS 供系统日历导入，含课前 15 分钟提醒。请避免重复导入。', file_count='multiple', interactive=False)
+        gr.Markdown('''### 多通知交叉核对
+可同时使用微信、企微、手动补录与课表。删除无关信息后再生成材料。''')
+        with gr.Row():
+            hours = gr.Dropdown([1, 3, 6, 12, 24], value=6, label='手机已上传通知 · 最近几小时')
+            read = gr.Button('追加已配对手机的通知')
+        status = gr.Textbox(label='读取情况', interactive=False)
+        with gr.Accordion('可选 · 电脑微信独立窗口补采（实验）', open=False):
+            gr.Markdown('请在 Windows 微信单独打开目标聊天，保持窗口可见。点击启动后会读取已有和随后显示的文字，每约 4 秒一次，限 30 分钟、200 条。页面休眠、刷屏、图片和语音可能漏收。仅在本机核对，不会自动发给 AI 或推送手机。')
+            names = gr.Textbox(label='按顺序填写独立窗口的完整标题，一行一个，最多 5 个', lines=2)
+            watch = gr.State(None, time_to_live=1800)
+            timer = gr.Timer(4, active=False)
+            with gr.Row():
+                begin = gr.Button('启动窗口补采')
+                take = gr.Button('用本次缓存替换下方补采文字')
+                end = gr.Button('停止并清空补采')
+            activity = gr.Textbox(label='窗口状态', interactive=False)
+            desktop = gr.Textbox(label='参与核对的电脑微信文字，按窗口编号区分。请核实发言人和原始时间', lines=4, interactive=True)
+        with gr.Accordion('可选 · 企微智能机器人独立接收', open=False):
+            gr.Markdown('只收企微下发给机器人的白名单文字。只在此电脑运行，最近 30 分钟最多 200 条。结束时请点停止。')
+            with gr.Row():
+                start = gr.Button('启动接收')
+                check = gr.Button('查看状态')
+                append = gr.Button('刷新待核对文字')
+                stop = gr.Button('停止并清空接收缓存')
+            bot = gr.Textbox(label='本机机器人', interactive=False)
+            messages = gr.Textbox(label='一并参与核对的企微文字，可删除无关内容', interactive=True, lines=3)
+        notices = gr.Textbox(label='每行一条，建议保留日期、时间、群名、发言人和原文', lines=6, interactive=True)
+        terms = gr.Textbox(label='额外替换的人名、群名、地点或学号，用逗号分隔')
+        include = gr.Checkbox(label='附上本次已核对的整学期课表，包含日期与地点', value=False)
+        generate = gr.Button('生成网页 AI 核对材料', variant='primary')
+        prompt = gr.Textbox(label='仅复制可外发的内容，自动替换可能遗漏隐私，修改上方内容可重新生成', lines=6, buttons=['copy'], interactive=False)
+        with gr.Row():
+            provider = gr.Dropdown(list(PROVIDERS), value='Kimi', label='网页 AI')
+            launch = gr.Button('仅打开主页')
+        opened = gr.Textbox(label='打开结果', interactive=False)
+        answer = gr.Textbox(label='粘贴回答，保留首行批次及全部引用', lines=5, interactive=True)
+        validate = gr.Button('检查漏项并与本机原文对照')
+        report = gr.Textbox(label='本机核对结果 · 不自动修改任务或课表', interactive=False, lines=7)
+        clear = gr.Button('清空本页通知和核对结果')
+        file.upload(guard(semester_files.read_table), file, table)
+        example.click(lambda: ('2026-09-07', 18, SAMPLE, ''), None, inputs)
+        fetch.click(guard(flow.fetch_term), [first, weeks, snapshots], [snapshots, table, diff], api_visibility='private')
+        scan.click(guard(flow.preview), inputs, [digest, result, files])
+        save.click(guard(flow.export), [*inputs, digest], files)
+        read.click(guard(review_flow.recent), [hours, notices], [notices, status], api_visibility='private')
+        start.click(wecom_inbox.start, None, bot, api_visibility='private')
+        check.click(wecom_inbox.status, None, bot, api_visibility='private')
+        stop.click(lambda: (wecom_inbox.stop(), ''), None, [bot, messages], api_visibility='private')
+        append.click(wecom_inbox.snapshot, None, messages, api_visibility='private')
+        def begin_capture(titles):
+            box, info = wechat_window.start(titles)
+            return box, info, gr.Timer(4, active=bool(box)), gr.update(interactive=not box), ''
+
+        def poll(box):
+            box, info = wechat_window.tick(box)
+            if box:
+                return box, info, gr.skip(), gr.skip()
+            return None, info, gr.Timer(4, active=False), gr.update(interactive=True)
+
+        def stop_capture():
+            return None, '已停止，补采缓存和编辑区已清空。', gr.Timer(4, active=False), gr.update(interactive=True), ''
+
+        opts = dict(api_visibility='private', concurrency_id='wechat_window', concurrency_limit=1)
+        controls = [watch, activity, timer, names]
+        begin.click(begin_capture, names, [*controls, desktop], **opts)
+        timer.tick(poll, watch, controls, show_progress='hidden', **opts)
+        take.click(wechat_window.snapshot, watch, desktop, **opts)
+        end.click(stop_capture, None, [*controls, desktop], **opts)
+        sources = [notices, messages, terms, include, *inputs, digest, desktop]
+        generate.click(guard(lambda *args: review_flow.prepare(*args)[1:]), sources, [prompt, answer, report])
+        launch.click(open_provider, provider, opened)
+        validate.click(guard(review_flow.validate), [answer, *sources], report)
+        answer.input(lambda: '', None, report, queue=False)
+        clear.click(lambda: ('',)*7 + stop_capture()[:3] + (gr.update(value='', interactive=True), ''), None,
+                    [notices, messages, terms, prompt, answer, report, status, *controls, desktop], **opts)
+        for field in inputs:
+            field.change(lambda: ('', '', None), None, [digest, result, files], queue=False)
+        for field in sources:
+            if field is digest:
+                continue
+            field.change(lambda: ('', '', ''), None, [prompt, answer, report], queue=False)

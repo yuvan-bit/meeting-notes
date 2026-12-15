@@ -2,7 +2,7 @@ package com.meetingnotes.app.sync
 
 import android.content.Context
 import com.meetingnotes.app.MeetingApp
-import com.meetingnotes.app.Notifications
+import com.meetingnotes.app.personal.Reminders
 import com.meetingnotes.app.data.TodoItem
 import com.meetingnotes.app.data.TodoSync
 import kotlinx.coroutines.CancellationException
@@ -27,13 +27,13 @@ object TodoPushSelector {
         return items
             .filter { todo ->
                 todo.deletedAt == null &&
-                    todo.id !in before &&
+                    todo.id !in before && todo.reminderKey !in before && !todo.reminderKey.startsWith("local_") &&
                     todo.sourceId != null &&
                     todo.forMe &&
-                    (todo.status == "open" || todo.status == "suggested") &&
+                    todo.status == "open" &&
                     runCatching {
                         Instant.parse(todo.createdAt).isAfter(cutoff)
-                    }.getOrDefault(true)
+                    }.getOrDefault(false)
             }
             .sortedBy { it.createdAt }
     }
@@ -76,7 +76,7 @@ object TodoPushListener {
                         since = response.version
                         continue
                     }
-                    val before = container.todoStore.items().map { it.id }.toSet()
+                    val before = container.todoStore.items().flatMap { listOf(it.id, it.reminderKey) }.toSet()
                     var sync = TodoSync.sync(container.api, container.todoStore)
                     if (!sync.ok) {
                         delay(5_000)
@@ -92,20 +92,8 @@ object TodoPushListener {
                         before,
                         container.todoStore.items(),
                     )
-                    if (newItems.isNotEmpty()) {
-                        val title = if (newItems.size == 1) {
-                            "新待办：${newItems.first().title}"
-                        } else {
-                            "新增 ${newItems.size} 条待办"
-                        }
-                        val text = newItems.take(3).joinToString("；") { todo ->
-                            if (todo.dueText.isBlank()) {
-                                todo.title
-                            } else {
-                                "${todo.title}（${todo.dueText}）"
-                            }
-                        }.take(300)
-                        Notifications.todoPush(app, title, text)
+                    newItems.forEach { item ->
+                        Reminders.announce(app, item, "新待办", item.priority == "high")
                     }
                 }
             } catch (e: CancellationException) {

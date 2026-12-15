@@ -1,6 +1,7 @@
 package com.meetingnotes.app.capture
 
 import com.meetingnotes.app.data.chat.ChatSourceItem
+import com.meetingnotes.app.data.chat.NotificationWindow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -44,6 +45,97 @@ class NotificationParserTest {
         isGroupSummary = groupSummary,
         messages = messages,
     )
+
+    @Test
+    fun attachedContextIsTimeBoundAndRetainsOriginalId() {
+        val first = RawMessage("老师", "第二组交报告", 900)
+        val correction = RawMessage("老师", "更正，16:00前交", 980)
+        val batch = raw(messages = listOf(correction)).copy(history = listOf(
+            first, correction, first.copy(timestampMs = 600), first.copy(timestampMs = null),
+            first.copy(sender = null), first.copy(timestampMs = 1200), first.copy(timestampMs = 990),
+            first.copy(text = "3条新消息")
+        ))
+        val result = NotificationParser.parse(batch, sources, nowMs = 1050, enabledSinceMs = 800).messages
+        assertEquals(listOf(first.text, "更正,16:00前交"), result.map { it.text })
+        val earlier = NotificationParser.parse(raw(messages = listOf(first)), sources).messages.single()
+        assertEquals(earlier.clientMsgId, result.first().clientMsgId)
+        assertEquals(1, NotificationParser.parse(batch.copy(isGroupSummary = true), sources).messages.size)
+        assertTrue(NotificationParser.parse(batch, emptyList()).messages.isEmpty())
+    }
+
+    @Test
+    fun hiddenOrMissingPreviewNeverFallsBackToHistoricalText() {
+        val history = listOf(RawMessage("甲", "旧的内容", 800))
+        val invisible = raw(messages = listOf(RawMessage("乙", "3条新消息", 900))).copy(history = history)
+        assertTrue(NotificationParser.parse(invisible, sources).messages.isEmpty())
+        assertTrue(NotificationParser.parse(raw(text = null).copy(history = history), sources).messages.isEmpty())
+    }
+
+    @Test
+    fun `same message replay is stable while sender deadline and timestamp changes survive`() {
+        val batch = raw(messages = listOf(
+            RawMessage("甲", "15:00 前交报告", now),
+            RawMessage("乙", "15:00 前交报告", now),
+            RawMessage("甲", "16:00 前交报告", now),
+            RawMessage("甲", "15:00 前交报告", now + 1),
+        ))
+        val first = NotificationParser.parse(batch, sources, nowMs = now).messages
+        val replay = NotificationParser.parse(batch.copy(postTime = now + 100), sources, nowMs = now + 100).messages
+        assertEquals(4, first.map { it.clientMsgId }.distinct().size)
+        assertEquals(first.map { it.clientMsgId }, replay.map { it.clientMsgId })
+    }
+
+    @Test
+    fun `reconnection rejects pre-opt-in posts and historic items`() {
+        val batch = raw(messages = listOf(RawMessage("甲", "历史消息", 700), RawMessage("乙", "新消息", 950)))
+        assertTrue(NotificationParser.parse(batch, sources, enabledSinceMs = 1200).messages.isEmpty())
+        val visible = NotificationParser.parse(batch, sources, enabledSinceMs = 850).messages
+        assertEquals("新消息", visible.single().text)
+    }
+
+    @Test
+    fun `summary lines retain distinct senders and protect time links and corrections`() {
+        val lines = listOf("甲：收到", "乙：收到", "15:30 前提交", "明天 10:00 到场", "https://example.org", "更正：改到下午")
+        val items = NotificationParser.parse(raw(groupSummary = true, textLines = lines), sources).messages
+        assertEquals(listOf("甲", "乙", null, null, null, null), items.map { it.sender })
+        assertEquals("15:30 前提交", items[2].text)
+        assertEquals("更正:改到下午", items.last().text)
+    }
+
+    @Test
+    fun `empty structured message falls back to big text`() {
+        val input = raw(messages = listOf(RawMessage(null, "", now)), bigText = "甲: 请回复\n乙: 我来做")
+        assertEquals(listOf("请回复", "我来做"), NotificationParser.parse(input, sources).messages.map { it.text })
+    }
+
+    @Test
+    fun `rolling window skips only ordered history in multi line updates`() {
+        val previous = listOf("A", "B", "C")
+        assertEquals(2, NotificationWindow.overlap(previous, listOf("B", "C", "D")))
+        assertEquals(3, NotificationWindow.overlap(previous, previous + "D"))
+        assertEquals(0, NotificationWindow.overlap(previous, listOf("C")))
+        assertEquals(0, NotificationWindow.overlap(previous, listOf("B", "D")))
+    }
+
+    @Test
+    fun `500 independent updates keep their identity when replayed`() {
+        val messages = (0 until 500).map { i ->
+            val input = raw(text = "张三：请提交报告").copy(postTime = now + i * 1000)
+            NotificationParser.parse(input, sources, nowMs = now).messages.single().clientMsgId
+        }
+        assertEquals(500, messages.distinct().size)
+    }
+
+    @Test
+    fun `count decorations do not widen ambiguous or disabled sources`() {
+        val decorated = raw(title = "[3条新消息] 项目群")
+        assertEquals("项目群", NotificationParser.parse(decorated, sources).messages.single().title)
+        val disabled = ChatSourceItem(app = "wechat", title = decorated.title!!, enabled = false)
+        assertTrue(NotificationParser.parse(decorated, sources + disabled).messages.isEmpty())
+        val conflict = ChatSourceItem(app = "wechat", title = "其他群", aliases = listOf("项目群"))
+        assertTrue(NotificationParser.parse(decorated, sources + conflict).messages.isEmpty())
+        assertTrue(NotificationParser.parse(raw(title = "其他项目群"), sources).messages.isEmpty())
+    }
 
     @Test
     fun `private wechat notification is captured`() {
@@ -176,5 +268,16 @@ class NotificationParserTest {
             nowMs = now,
         )
         assertEquals("wecom", result.messages.single().app)
+    }
+
+    @Test fun manualSharesAreNotOptIns() {
+        val source = sources.first().copy(provider = "manual")
+        assertTrue(NotificationParser.parse(raw(), listOf(source)).messages.isEmpty())
+    }
+
+    @Test fun mixedDetailsCountOnlyVisibleMessages() {
+        val result = NotificationParser.parse(raw(textLines = listOf("甲：请确认", "你收到一条新消息")), sources)
+        assertTrue(result.hiddenDetail)
+        assertEquals("请确认", result.messages.single().text)
     }
 }

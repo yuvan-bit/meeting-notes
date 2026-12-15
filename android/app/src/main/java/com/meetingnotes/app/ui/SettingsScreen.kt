@@ -50,6 +50,7 @@ fun SettingsScreen(
     onUnpaired: () -> Unit,
     onOpenCapture: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
+    onOpenSemester: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as MeetingApp).container
@@ -89,10 +90,16 @@ fun SettingsScreen(
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    "连接、设备与数据说明",
+                    "课表、连接、设备与数据说明",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+
+        item {
+            OutlinedButton(onClick = onOpenSemester, modifier = Modifier.fillMaxWidth()) {
+                Text("学期课表 · 导入与查看")
             }
         }
 
@@ -367,6 +374,7 @@ fun SettingsScreen(
                 TextButton(onClick = {
                     confirmUnpair = false
                     container.settings.clearPairing()
+                    context.getSharedPreferences("personal_rules", android.content.Context.MODE_PRIVATE).edit().clear().apply()
                     container.noteCache.clear()
                     container.captureBuffer.clear()
                     container.chatSources.clear()

@@ -56,7 +56,7 @@ fun CaptureDiagnosticsScreen(onBack: () -> Unit) {
                 Column {
                     Text("采集诊断", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "最近 50 条本地捕获；原文 24 小时后自动清除",
+                        "最近 50 条待上传消息 · 缓存有效期 24 小时",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -104,7 +104,20 @@ fun CaptureDiagnosticsScreen(onBack: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Text(
+                        "成功入库 "+buffer.accepted+" 条 · 重放过滤 "+buffer.replayed+" 条\n" +
+                            "会话未匹配 "+buffer.unmatched+" 次 · 无正文或摘要 "+buffer.empty+" 次\n" +
+                            "过期 "+buffer.expired+" 条 · 超出容量 "+buffer.overflow+" 条 · 处理失败 "+buffer.failures+" 次",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (buffer.failures > 0 || buffer.overflow > 0) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     val uploadError = container.settings.lastChatUploadError
+                    if (buffer.localPending.isNotEmpty()) {
+                        OutlinedButton(onClick = { scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                            com.meetingnotes.app.capture.LocalCheckWorker.checkNow(context)
+                        } }) { Text("重试本机识别（无需联网）") }
+                    }
                     if (uploadError.isNotBlank()) {
                         Text(
                             "上次上传失败：$uploadError",
@@ -116,7 +129,7 @@ fun CaptureDiagnosticsScreen(onBack: () -> Unit) {
                         OutlinedButton(onClick = { CaptureUploadScheduler.enqueue(context) }) {
                             Text("立即上传")
                         }
-                        TextButton(onClick = { container.captureBuffer.clear() }) {
+                        TextButton(onClick = { scope.launch(kotlinx.coroutines.Dispatchers.IO) { container.captureBuffer.clear() } }) {
                             Text("清空本地缓冲", color = MaterialTheme.colorScheme.error)
                         }
                     }
@@ -126,7 +139,7 @@ fun CaptureDiagnosticsScreen(onBack: () -> Unit) {
         if (recent.isEmpty()) {
             item {
                 Text(
-                    "还没有捕获记录。确认通知使用权已开启，并在微信/企微收到一条白名单会话的新消息。",
+                    "当前无待上传消息。已上传的消息不在本机缓冲区保留正文。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

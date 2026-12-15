@@ -15,6 +15,7 @@ from ..chat_common import (
     optional_time,
     serialize_source,
     text_hash,
+    todo_dedupe_key,
     truncate_text,
     upsert_source,
 )
@@ -170,6 +171,8 @@ def upload_batch(
     if size > settings.chat_batch_max_bytes:
         raise HTTPException(status_code=413, detail="批次超过大小上限")
 
+    # Serialize the lookup and insert, including simultaneous retries after a timeout.
+    db.execute("BEGIN IMMEDIATE")
     existing = db.execute(
         "SELECT * FROM chat_batches WHERE device_id=? AND client_batch_id=?",
         (device["id"], payload.client_batch_id),
@@ -201,6 +204,7 @@ def upload_batch(
         raise HTTPException(status_code=400, detail="批次时间格式无效") from exc
     inserted = 0
     char_count = 0
+    attached = 0
 
     with db:
         db.execute(
@@ -235,20 +239,36 @@ def upload_batch(
             )
             duplicate = find_duplicate_message(
                 db,
+                device_id=device["id"],
                 source_id=source["id"],
+                client_msg_id=item.client_msg_id,
+                sender=item.sender,
                 text=text,
-                captured_at=captured_at,
+                posted_at=posted_at,
             )
             if duplicate is not None:
                 merge_duplicate_message(
                     db,
                     duplicate,
-                    text=text,
-                    sender=item.sender,
                     fidelity=item.fidelity,
                     possibly_truncated=item.possibly_truncated or truncated,
                 )
                 continue
+            if item.client_msg_id:
+                # An offline phone may have synced its local task before the chat batch.
+                pending = db.execute(
+                    "SELECT t.id, t.title FROM todo_message_refs r JOIN todos t ON t.id=r.todo_id "
+                    "WHERE r.device_id=? AND r.client_msg_id=? AND t.source_id IS NULL "
+                    "AND t.deleted_at IS NULL",
+                    (device["id"], item.client_msg_id),
+                ).fetchall()
+                for task in pending:
+                    db.execute(
+                        "UPDATE todos SET source_id=?, dedupe_key=?, updated_at=? WHERE id=?",
+                        (source["id"], todo_dedupe_key(source["id"], task["title"]),
+                         iso(), task["id"]),
+                    )
+                    attached += 1
             inserted += 1
             char_count += len(text)
             db.execute(
@@ -294,6 +314,8 @@ def upload_batch(
         from .. import notify
 
         notify.bump("inbox")
+        if attached:
+            notify.bump("todos")
     return {
         "batch_id": batch_id,
         "status": "queued" if inserted else "done",

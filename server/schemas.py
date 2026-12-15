@@ -194,6 +194,8 @@ class ChatBatchCreate(BaseModel):
 
 class TodoCreate(BaseModel):
     client_todo_id: str | None = Field(default=None, max_length=80)
+    source_client_msg_id: str | None = Field(default=None, min_length=1, max_length=80)
+    status: Literal["open", "suggested"] = "open"
     title: str = Field(min_length=1, max_length=200)
     detail: str = Field(default="", max_length=1000)
     assignee: TodoAssignee = "me"
@@ -238,6 +240,7 @@ class TodoCreate(BaseModel):
 
 
 class TodoUpdate(BaseModel):
+    source_client_msg_id: str | None = Field(default=None, min_length=1, max_length=80)
     title: str | None = Field(default=None, min_length=1, max_length=200)
     detail: str | None = Field(default=None, max_length=1000)
     assignee: TodoAssignee | None = None
@@ -304,17 +307,17 @@ class ChatActionCreate(ChatActionBase):
     client_todo_id: str = Field(default="", max_length=80)
     title: str = Field(min_length=1, max_length=200)
     detail: str = Field(default="", max_length=1000)
-    assignee: TodoAssignee = "me"
+    assignee: TodoAssignee = "unknown"
     assignee_name: str | None = Field(default=None, max_length=100)
-    for_me: bool = True
-    owner_confidence: float = Field(default=1.0, ge=0, le=1)
+    for_me: bool = False
+    owner_confidence: float = Field(default=0.0, ge=0, le=1)
     due_text: str = Field(default="", max_length=200)
     due_at: str | None = None
     due_date: str | None = None
     due_precision: DuePrecision = "none"
     due_inferred: bool = False
     priority: TodoPriority = "normal"
-    confidence: float = Field(default=1.0, ge=0, le=1)
+    confidence: float = Field(default=0.0, ge=0, le=1)
     source_message_ids: list[str] = Field(default_factory=list, max_length=50)
 
     @field_validator("title")

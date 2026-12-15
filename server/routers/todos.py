@@ -12,6 +12,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 
 from ..chat_common import (
+    manually_edited,
+    newer_task_message,
     serialize_todo,
     todo_dedupe_key,
     truncate_text,
@@ -25,7 +27,9 @@ from ..utils import iso, new_id, parse_iso, utcnow
 router = APIRouter(tags=["todos"])
 
 TODO_SELECT = (
-    "SELECT t.*, s.title AS source_title, s.app AS source_app FROM todos t "
+    "SELECT t.*, s.title AS source_title, s.app AS source_app, "
+    "(SELECT json_group_array(client_msg_id) FROM todo_message_refs WHERE todo_id=t.id) "
+    "AS client_msg_ids FROM todos t "
     "LEFT JOIN chat_sources s ON s.id=t.source_id"
 )
 
@@ -116,6 +120,7 @@ def list_todos(
         "items": [serialize_todo(row) for row in page],
         "deleted_ids": deleted_ids,
         "server_time": iso(now),
+        "supports_phone_actions": True,
         "next_cursor": next_cursor,
     }
 
@@ -130,13 +135,58 @@ def create_todo(
     title, _ = truncate_text(payload.title, settings.todo_title_max_chars)
     detail, _ = truncate_text(payload.detail, settings.todo_detail_max_chars)
     evidence, _ = truncate_text(payload.evidence, settings.todo_evidence_max_chars)
+    db.execute("BEGIN IMMEDIATE")
+    source_id = None
+    message_id = payload.source_client_msg_id
+    precision = payload.due_precision
+    if precision == "none":
+        precision = "datetime" if payload.due_at else "date" if payload.due_date else "none"
+    if message_id:
+        linked = db.execute(
+            "SELECT todo_id FROM todo_message_refs WHERE device_id=? AND client_msg_id=? "
+            "ORDER BY rowid LIMIT 1",
+            (device["id"], message_id),
+        ).fetchone()
+        if linked:
+            previous = _get_todo(db, linked["todo_id"], include_deleted=True)
+            if (
+                previous["status"] == "suggested" and not previous["deleted_at"]
+                and payload.status == "open" and payload.for_me and payload.assignee == "me"
+                and previous["batch_id"] and not manually_edited(db, previous["id"])
+            ):
+                # The phone knows the caller's per-conversation identity, even
+                # when the PC only had enough evidence for a tentative task.
+                with db:
+                    db.execute(
+                        "UPDATE todos SET assignee='me', for_me=1, status='open', assignee_name=NULL, "
+                        "title=?, detail=?, evidence=?, dedupe_key=?, confidence=1.0, "
+                        "owner_confidence=?, priority=?, due_at=?, due_date=?, due_text=?, "
+                        "due_precision=?, due_inferred=?, updated_at=? WHERE id=?",
+                        (title, detail, evidence, todo_dedupe_key(previous["source_id"], title),
+                         payload.owner_confidence, payload.priority, payload.due_at,
+                         payload.due_date, payload.due_text, precision,
+                         int(payload.due_inferred), iso(), previous["id"]),
+                    )
+                    write_todo_event(db, todo_id=previous["id"], event_type="phone_confirm")
+                from .. import notify
+
+                notify.bump("todos")
+                previous = _get_todo(db, previous["id"], include_deleted=True)
+            return {**serialize_todo(previous), "duplicate": True}
+        message = db.execute(
+            "SELECT source_id FROM chat_messages WHERE device_id=? AND client_msg_id=? "
+            "ORDER BY rowid LIMIT 1",
+            (device["id"], message_id),
+        ).fetchone()
+        if message:
+            source_id = message["source_id"]
     client_id = (payload.client_todo_id or "").strip()
     if client_id:
         todo_id = (
             "todo_"
             + hashlib.sha256(f"{device['id']}:{client_id}".encode()).hexdigest()[:24]
         )
-        existing = _get_todo(db, todo_id)
+        existing = _get_todo(db, todo_id, include_deleted=True)
         if existing is not None:
             body = serialize_todo(existing)
             body["duplicate"] = True
@@ -146,9 +196,6 @@ def create_todo(
 
     due_at = payload.due_at
     due_date = payload.due_date
-    precision = payload.due_precision
-    if precision == "none":
-        precision = "datetime" if due_at else "date" if due_date else "none"
     now = iso()
     with db:
         db.execute(
@@ -156,10 +203,11 @@ def create_todo(
             "detail, assignee, assignee_name, for_me, owner_confidence, due_at, due_date, "
             "due_text, due_precision, due_inferred, recurrence, priority, status, "
             "suggested_done, confidence, evidence, dedupe_key, created_at, updated_at) "
-            "VALUES (?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 'open', "
+            "VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, "
             "0, 1.0, ?, ?, ?, ?)",
             (
                 todo_id,
+                source_id,
                 device["id"],
                 title,
                 detail,
@@ -173,12 +221,18 @@ def create_todo(
                 precision,
                 int(bool(payload.due_inferred)),
                 payload.priority,
+                payload.status,
                 evidence,
-                todo_dedupe_key(None, title),
+                todo_dedupe_key(source_id, title),
                 now,
                 now,
             ),
         )
+        if message_id:
+            db.execute(
+                "INSERT INTO todo_message_refs(device_id, client_msg_id, todo_id) VALUES (?,?,?)",
+                (device["id"], message_id, todo_id),
+            )
         write_todo_event(db, todo_id=todo_id, event_type="create", message=evidence)
     from .. import notify
 
@@ -196,10 +250,35 @@ def update_todo(
     db: sqlite3.Connection = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
+    db.execute("BEGIN IMMEDIATE")
     row = _get_todo(db, todo_id)
     if row is None:
         raise HTTPException(status_code=404, detail="待办不存在")
-    if payload.client_updated_at:
+    origin = payload.source_client_msg_id
+    if origin:
+        automatic_fields = {
+            "due_at", "due_date", "due_text", "due_precision", "due_inferred",
+            "source_client_msg_id", "client_updated_at",
+        }
+        if payload.model_fields_set - automatic_fields or not (payload.due_at or payload.due_date):
+            raise HTTPException(status_code=400, detail="消息改期只能设置明确的日期或时间")
+        if row["status"] not in {"suggested", "open"} or manually_edited(db, todo_id):
+            return serialize_todo(row)
+        if db.execute(
+            "SELECT 1 FROM todo_message_refs WHERE device_id=? AND client_msg_id=?",
+            (device["id"], origin),
+        ).fetchone():
+            return serialize_todo(row)
+        message = db.execute(
+            "SELECT source_id, posted_at FROM chat_messages WHERE device_id=? AND client_msg_id=?",
+            (device["id"], origin),
+        ).fetchone()
+        if message and (
+            (row["source_id"] and row["source_id"] != message["source_id"])
+            or newer_task_message(db, todo_id, message["posted_at"])
+        ):
+            return serialize_todo(row)
+    if payload.client_updated_at and not origin:
         try:
             client_time = parse_iso(payload.client_updated_at)
         except ValueError as exc:
@@ -260,6 +339,12 @@ def update_todo(
     updates["updated_at"] = now
 
     with db:
+        if origin:
+            event_type = "auto_schedule"
+            db.execute(
+                "INSERT INTO todo_message_refs(device_id, client_msg_id, todo_id) VALUES (?,?,?)",
+                (device["id"], origin, todo_id),
+            )
         assignments = ", ".join(f"{name}=?" for name in updates)
         db.execute(
             f"UPDATE todos SET {assignments} WHERE id=?",

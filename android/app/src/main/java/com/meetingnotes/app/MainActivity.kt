@@ -28,11 +28,25 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 
     private var lastWarmupMs = 0L
+    private val taskLink = androidx.compose.runtime.mutableStateOf<String?>(null)
+
+    private fun receiveTask(intent: android.content.Intent?) {
+        if (intent?.action == com.meetingnotes.app.personal.Reminders.OPEN) {
+            taskLink.value = intent.data?.lastPathSegment.orEmpty()
+            intent.action = android.content.Intent.ACTION_MAIN
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        receiveTask(intent)
+    }
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        receiveTask(intent)
         enableEdgeToEdge()
         setContent {
             MeetingTheme {
@@ -40,7 +54,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
                 ) {
-                    AppRoot()
+                    AppRoot(taskLink.value) { taskLink.value = null }
                 }
             }
         }
@@ -68,6 +82,7 @@ class MainActivity : ComponentActivity() {
             DailyDigestScheduler.cancel(this)
         }
         if (container.settings.isPaired) {
+            lifecycleScope.launch(Dispatchers.IO) { com.meetingnotes.app.personal.Reminders.reconcile(applicationContext, true) }
             CaptureUploadScheduler.enqueue(this)
             TodoSyncScheduler.enqueue(this)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

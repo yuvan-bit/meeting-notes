@@ -108,6 +108,9 @@ class CloudClient:
         _raise_for(response)
         return response.json()
 
+    def review_chat(self, hours: int = 6) -> dict:
+        return self._get_json("/api/v1/agent/chat/review", params={"hours": hours})
+
     def next_chat_batch(self) -> dict | None:
         try:
             response = self._client.get("/api/v1/agent/chat/batches/next")
@@ -297,6 +300,9 @@ class CloudClient:
             raise CloudError(f"更新笔记标题失败：{exc}") from exc
         _raise_for(response)
         return response.json()
+
+    def sync_summary(self, job_id: str, payload: dict) -> dict:
+        return self._post_json(f"/api/v1/notes/{job_id}/summary", payload)
 
     def import_note(self, payload: dict, paths: list[Path]) -> dict:
         files = []

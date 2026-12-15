@@ -3,6 +3,7 @@ package com.meetingnotes.app.capture
 import android.app.Notification
 import android.os.Build
 import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationCompat
 
 object NotificationParserAndroid {
 
@@ -12,23 +13,20 @@ object NotificationParserAndroid {
         val textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
             ?.map { it.toString() }
             .orEmpty()
-        val messages = mutableListOf<RawMessage>()
-        @Suppress("DEPRECATION")
-        val parcelables = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
-        parcelables?.forEach { item ->
-            val message = item as? Notification.MessagingStyle.Message ?: return@forEach
-            val sender = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                message.senderPerson?.name?.toString()
-            } else {
-                @Suppress("DEPRECATION")
-                message.sender?.toString()
+        // EXTRA_MESSAGES 是一组 Bundle。旧系统及第三方通知保留 AndroidX 回退。
+        fun entriesFor(key: String) = if (Build.VERSION.SDK_INT >= 30) runCatching {
+            @Suppress("DEPRECATION")
+            val entries = extras.getParcelableArray(key)
+            Notification.MessagingStyle.Message.getMessagesFromBundleArray(entries ?: emptyArray()).map {
+                RawMessage(it.senderPerson?.name?.toString(), it.text?.toString().orEmpty(), it.timestamp)
             }
-            messages += RawMessage(
-                sender = sender,
-                text = message.text?.toString().orEmpty(),
-                timestampMs = message.timestamp,
-            )
-        }
+        }.getOrNull() else null
+        val messages = entriesFor(Notification.EXTRA_MESSAGES)?.takeIf { it.isNotEmpty() } ?: runCatching {
+            NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
+                ?.messages.orEmpty().map {
+                    RawMessage(it.person?.name?.toString(), it.text?.toString().orEmpty(), it.timestamp)
+                }
+        }.getOrDefault(emptyList())
         return RawNotification(
             packageName = sbn.packageName,
             key = sbn.key,
@@ -43,6 +41,7 @@ object NotificationParserAndroid {
             subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
             isGroupSummary = notification.flags and Notification.FLAG_GROUP_SUMMARY != 0,
             messages = messages,
+            history = entriesFor(Notification.EXTRA_HISTORIC_MESSAGES).orEmpty(),
         )
     }
 }

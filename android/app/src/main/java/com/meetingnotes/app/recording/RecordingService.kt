@@ -31,6 +31,7 @@ import java.util.UUID
 
 class RecordingService : Service() {
 
+    private val signal = SignalMonitor()
     private var recorder: MediaRecorder? = null
     private var outputFile: File? = null
     private var startedAtEpoch = 0L
@@ -45,7 +46,9 @@ class RecordingService : Service() {
     private val ticker = object : Runnable {
         override fun run() {
             if (recorder != null) {
-                container.recordingController.tick(elapsedMs())
+                val elapsed = elapsedMs()
+                val peak = if (paused) null else runCatching { recorder?.maxAmplitude }.getOrNull()
+                container.recordingController.tick(elapsed, signal.sample(elapsed, peak))
                 updateNotification()
                 handler.postDelayed(this, 1000)
             }
@@ -95,6 +98,7 @@ class RecordingService : Service() {
                 @Suppress("DEPRECATION")
                 MediaRecorder()
             }
+            recorder = newRecorder
             newRecorder.apply {
                 setAudioSource(MediaRecorder.AudioSource.MIC)
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
@@ -106,12 +110,12 @@ class RecordingService : Service() {
                 prepare()
                 start()
             }
-            recorder = newRecorder
-
             acquireWakeLock()
             container.recordingController.started(title, contentType, startedAtEpoch)
             handler.post(ticker)
         } catch (e: Exception) {
+            runCatching { recorder?.release() }
+            recorder = null
             file.delete()
             cleanup()
             container.recordingController.setError("无法开始录音：${e.message ?: "未知错误"}")
@@ -146,8 +150,10 @@ class RecordingService : Service() {
                     status = LocalRecording.STATUS_RECORDED,
                 )
                 container.recordings.add(recording)
-                UploadScheduler.enqueue(this, recording.id)
                 saved = true
+                runCatching { UploadScheduler.enqueue(this, recording.id) }.onFailure {
+                    container.recordingController.setNotice("录音已保存，稍后重新尝试上传")
+                }
             }
         } catch (e: RuntimeException) {
             if (!cancelled) {
@@ -281,7 +287,9 @@ class RecordingService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val elapsed = formatDuration(elapsedMs())
-        val notification = buildNotification(title, elapsed, openApp, stop)
+        val warning = !paused && container.recordingController.state.value.noSignal
+        val notification = buildNotification(if (warning) "未检测到声音，请检查麦克风" else title,
+            elapsed, openApp, stop)
         runCatching {
             NotificationManagerCompat.from(this)
                 .notify(Notifications.RECORDING_ID, notification)

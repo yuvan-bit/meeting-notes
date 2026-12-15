@@ -23,17 +23,17 @@ class ChatActionCreate(ChatActionBase):
     client_todo_id: str = Field(default="", max_length=80)
     title: str = Field(min_length=1, max_length=200)
     detail: str = Field(default="", max_length=1000)
-    assignee: Literal["me", "other", "unknown"] = "me"
+    assignee: Literal["me", "other", "unknown"] = "unknown"
     assignee_name: str | None = Field(default=None, max_length=100)
-    for_me: bool = True
-    owner_confidence: float = Field(default=1.0, ge=0, le=1)
+    for_me: bool = False
+    owner_confidence: float = Field(default=0.0, ge=0, le=1)
     due_text: str = Field(default="", max_length=200)
     due_at: str | None = None
     due_date: str | None = None
     due_precision: Literal["datetime", "date", "none"] = "none"
     due_inferred: bool = False
     priority: Literal["low", "normal", "high"] = "normal"
-    confidence: float = Field(default=1.0, ge=0, le=1)
+    confidence: float = Field(default=0.0, ge=0, le=1)
     source_message_ids: list[str] = Field(default_factory=list, max_length=50)
 
     @field_validator("title")
@@ -123,6 +123,71 @@ class ParsedResult(BaseModel):
 
     def payload(self) -> list[dict]:
         return [action.model_dump(exclude_unset=True) for action in self.actions]
+
+    def verify_attribution(self, payload: dict) -> None:
+        """Constrain model claims using the quoted message and known identities."""
+        messages = {m["id"]: m for m in payload["messages"]}
+        profile = payload["user"]
+        names = {
+            n.strip().casefold() for n in profile["names"] + profile["aliases"]
+            if n.strip() not in {"", "我", "你", "您"}
+        }
+        source = payload.get("source") or {}
+        private = source.get("kind") == "private"
+        checked: list[ChatAction] = []
+        for item in self.actions:
+            quote = item.evidence.strip()
+            cited = getattr(item, "source_message_ids", [])
+            matches = [
+                m for mid, m in messages.items()
+                if quote and quote in m["text"] and (not cited or mid in cited)
+            ]
+            if not isinstance(item, ChatActionCreate):
+                if not matches:
+                    self.warnings.append("变更没有可核对的原文，已跳过")
+                    continue
+                if item.action == "complete_suggested" and quote.startswith("我") and not any(
+                    (m.get("sender") or "").strip().casefold() in names for m in matches
+                ):
+                    self.warnings.append("完成消息的作者不是已确认的本人，已跳过")
+                    continue
+                checked.append(item)
+                continue
+            if len(matches) == 1 and not cited:
+                item.source_message_ids = [matches[0]["id"]]
+            if not matches:
+                item.evidence = ""
+                item.confidence = 0.0
+            if item.due_inferred and any(
+                m.get("posted_at_source") == "approx" or not m.get("posted_at") for m in matches
+            ):
+                item.due_date = item.due_at = None
+                item.due_precision = "none"
+            def unclear_recipient(message: dict) -> bool:
+                text = message["text"].strip().casefold()
+                own = (message.get("sender") or "").strip().casefold() in names
+                named = any(
+                    re.search(r"(?:^|[@＠])" + re.escape(name) + r"(?=$|[ ，。？！,:：、请麻烦])", text)
+                    for name in names
+                )
+                if text.startswith(("我来", "我会", "我负责", "我去", "我明天")):
+                    return not own
+                if named:
+                    return False
+                if "@" in text or "＠" in text:
+                    return not any(token in text for token in ("所有人", "全体成员"))
+                if "你" in text or "您" in text:
+                    return own or not private
+                return text.startswith(("我们", "咱们"))
+
+            if not matches or (item.assignee == "me" and any(map(unclear_recipient, matches))):
+                self.warnings.append("未核实原文或本人身份，已转为待确认")
+                item.assignee = "unknown"
+                item.owner_confidence = 0.0
+            if item.assignee != "me":
+                item.for_me = False
+            checked.append(item)
+        self.actions = checked
 
 
 def extract_json(text: str) -> dict:

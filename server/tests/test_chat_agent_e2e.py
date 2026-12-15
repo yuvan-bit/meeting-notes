@@ -156,4 +156,7 @@ def test_chat_agent_full_roundtrip(
     items = todos.json()["items"]
     assert len(items) == 1
     assert items[0]["title"] == "把表发给张三"
-    assert items[0]["status"] == "open"
+    # The model's unqualified group-chat “你” must not become an urgent personal task.
+    assert items[0]["status"] == "suggested"
+    assert items[0]["assignee"] == "unknown"
+    assert not items[0]["for_me"]

@@ -74,8 +74,21 @@ class SettingsStore(context: Context) {
     var chatCaptureEnabled: Boolean
         get() = prefs.getBoolean(KEY_CHAT_CAPTURE, false)
         set(value) {
-            prefs.edit().putBoolean(KEY_CHAT_CAPTURE, value).apply()
+            if (value == chatCaptureEnabled) return
+            prefs.edit().putBoolean(KEY_CHAT_CAPTURE, value)
+                .putLong(KEY_CAPTURE_SINCE, if (value) System.currentTimeMillis() else Long.MAX_VALUE)
+                .apply()
         }
+
+    val chatCaptureEnabledSinceMs: Long
+        get() = prefs.getLong(KEY_CAPTURE_SINCE, Long.MAX_VALUE)
+
+    init {
+        if (chatCaptureEnabled && !prefs.contains(KEY_CAPTURE_SINCE)) {
+            prefs.edit().putLong(KEY_CAPTURE_SINCE, System.currentTimeMillis()).apply()
+        }
+
+    }
 
     var digestEnabled: Boolean
         get() = prefs.getBoolean(KEY_DIGEST, true)
@@ -159,6 +172,8 @@ class SettingsStore(context: Context) {
             .remove(KEY_DEVICE_NAME)
             .remove(KEY_DEVICE_KIND)
             .remove(KEY_SOURCE_SYNC)
+            .remove(KEY_CAPTURE_SINCE)
+            .remove(KEY_CHAT_CAPTURE)
             .apply()
     }
 
@@ -170,6 +185,7 @@ class SettingsStore(context: Context) {
         private const val KEY_DEVICE_NAME = "device_name"
         private const val KEY_DEVICE_KIND = "device_kind"
         private const val KEY_CHAT_CAPTURE = "chat_capture_enabled"
+        private const val KEY_CAPTURE_SINCE = "capture_since_ms"
         private const val KEY_DIGEST = "todo_digest_enabled"
         private const val KEY_URGENT = "todo_urgent_enabled"
         private const val KEY_EXTRA_PACKAGES = "chat_extra_packages"

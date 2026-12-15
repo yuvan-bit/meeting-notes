@@ -92,6 +92,37 @@ def test_worker_retries_once_on_bad_json() -> None:
     assert responses == []
 
 
+def test_ambiguous_group_pronoun_is_not_mine() -> None:
+    worker = ChatWorker("test", http_post=lambda *a, **kw: FakeResponse(_result_text()))
+    result = worker.process(_batch())
+    action = result["actions"][0]
+    assert action["assignee"] == "unknown" and not action["for_me"]
+    assert action["owner_confidence"] == 0
+
+
+def test_named_recipient_and_other_author_completion() -> None:
+    batch = _batch()
+    batch["messages"][0]["text"] = "@小李 你明天下午3点前把表发我"
+    batch["messages"].append({"id": "msg_2", "sender": "小王", "text": "我交了"})
+    batch["open_todos"] = [{"id": "todo1"}]
+    raw = json.loads(_result_text())
+    raw["actions"].append({"action": "complete_suggested", "todo_id": "todo1", "evidence": "我交了"})
+    worker = ChatWorker("test", user_names=["小李"],
+                        http_post=lambda *a, **kw: FakeResponse(json.dumps(raw)))
+    result = worker.process(batch)
+    assert len(result["actions"]) == 1 and result["actions"][0]["for_me"]
+
+
+def test_unverified_quote_loses_owner_and_evidence() -> None:
+    raw = json.loads(_result_text())
+    raw["actions"][0]["evidence"] = "原文里没有的话"
+    worker = ChatWorker("test", http_post=lambda *a, **kw: FakeResponse(json.dumps(raw)))
+    result = worker.process(_batch())
+    item = result["actions"][0]
+    assert item["evidence"] == "" and item["confidence"] == 0
+    assert not item["for_me"]
+
+
 def test_worker_fails_after_two_bad_outputs() -> None:
     def fake_post(url, json=None, timeout=None):
         return FakeResponse("still not json")

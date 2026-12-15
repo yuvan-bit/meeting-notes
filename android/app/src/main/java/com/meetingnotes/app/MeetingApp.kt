@@ -2,9 +2,7 @@ package com.meetingnotes.app
 
 import android.Manifest
 import android.app.Application
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationChannelCompat
@@ -23,6 +21,10 @@ import com.meetingnotes.app.recording.RecordingController
 import com.meetingnotes.app.sync.ChatMaintenanceScheduler
 import com.meetingnotes.app.sync.TodoPushListener
 import com.meetingnotes.app.update.UpdateController
+import com.meetingnotes.app.capture.LocalCheckWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class AppContainer(context: Context) {
     val settings = SettingsStore(context)
@@ -44,6 +46,10 @@ class MeetingApp : Application() {
         super.onCreate()
         container = AppContainer(this)
         Notifications.createChannels(this)
+        com.meetingnotes.app.personal.Reminders.start(this)
+        if (container.settings.isPaired) {
+            CoroutineScope(Dispatchers.IO).launch { LocalCheckWorker.checkNow(this@MeetingApp) }
+        }
         ChatMaintenanceScheduler.schedule(this)
         if (container.settings.digestEnabled) {
             DailyDigestScheduler.schedule(this)
@@ -61,7 +67,6 @@ object Notifications {
     const val UPLOAD_ID = 1002
     const val STATUS_ID = 1003
     const val DIGEST_ID = 1004
-    const val TODO_PUSH_ID = 1005
 
     fun createChannels(context: Context) {
         val manager = NotificationManagerCompat.from(context)
@@ -92,39 +97,9 @@ object Notifications {
                 NotificationManagerCompat.IMPORTANCE_DEFAULT,
             )
                 .setName("待办更新")
-                .setDescription("电脑处理完聊天后推送的新待办，独立于会议通知")
+                .setDescription("手机和电脑识别出的个人待办")
                 .build()
         )
-    }
-
-    fun todoPush(context: Context, title: String, text: String) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
-        val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pending = PendingIntent.getActivity(
-            context,
-            TODO_PUSH_ID,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val notification = NotificationCompat.Builder(context, CHANNEL_TODO_PUSH)
-            .setSmallIcon(R.drawable.ic_mic)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setCategory(NotificationCompat.CATEGORY_REMINDER)
-            .setAutoCancel(true)
-            .setContentIntent(pending)
-            .build()
-        runCatching {
-            NotificationManagerCompat.from(context).notify(TODO_PUSH_ID, notification)
-        }
     }
 
     fun todoDigest(context: Context, text: String) {
@@ -134,15 +109,7 @@ object Notifications {
         ) {
             return
         }
-        val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pending = PendingIntent.getActivity(
-            context,
-            DIGEST_ID,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        val pending = com.meetingnotes.app.personal.Reminders.open(context)
         val notification = NotificationCompat.Builder(context, CHANNEL_DIGEST)
             .setSmallIcon(R.drawable.ic_mic)
             .setContentTitle("今日待办")
@@ -150,6 +117,7 @@ object Notifications {
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setContentIntent(pending)
             .build()
         runCatching {

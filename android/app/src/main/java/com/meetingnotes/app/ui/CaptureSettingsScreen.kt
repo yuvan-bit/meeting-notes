@@ -98,7 +98,7 @@ fun CaptureSettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("采集开关", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "只读取白名单会话的通知；不读取聊天历史，不自动回复。",
+                            "只采集白名单会话的系统通知，含通知附带的授权期内前文。不打开微信，不自动回复。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -165,11 +165,12 @@ fun CaptureSettingsScreen(
                 }
                 if (sources.isEmpty()) {
                     Text(
-                        "还没有白名单。先在微信/企微收到一条通知，再到诊断页把会话加入白名单。",
+                        "点右上角「新增」，填写与微信或企业微信通知一致的会话标题。未选会话不会保存正文。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                Text("手机收到消息就会先判断。设置每个会话里的身份，减少错认和漏报。", style = MaterialTheme.typography.bodySmall)
                 sources.forEach { source ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -190,6 +191,7 @@ fun CaptureSettingsScreen(
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    if (source.enabled) IdentityEditor(source.app, source.title)
                 }
             }
         }
@@ -236,11 +238,11 @@ fun CaptureSettingsScreen(
             ) {
                 Text("数据管理", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "服务器和本机都只保留 24 小时聊天原文；待办和 200 字证据长期保留。",
+                    "原文缓存有效期 24 小时，过期后不再补传。待办、最多 200 字原始依据和简短改期记录会保留。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                OutlinedButton(onClick = { container.captureBuffer.clear() }) {
+                OutlinedButton(onClick = { scope.launch(kotlinx.coroutines.Dispatchers.IO) { container.captureBuffer.clear() } }) {
                     Text("清除本机聊天缓冲")
                 }
                 OutlinedButton(onClick = { confirmPurge = true }) {

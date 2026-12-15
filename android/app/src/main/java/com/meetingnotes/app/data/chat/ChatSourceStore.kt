@@ -26,7 +26,7 @@ class ChatSourceStore(
     suspend fun sync(api: ApiClient) {
         val remote = api.listChatSources()
         val merged = mutableListOf<ChatSourceItem>()
-        remote.forEach { item ->
+        remote.filter { it.provider == "android_notifications" }.forEach { item ->
             if (merged.none { sameKey(it, item) }) merged += item
         }
         _items.value.forEach { local ->
@@ -96,7 +96,7 @@ class ChatSourceStore(
     private fun load(): List<ChatSourceItem> {
         if (!file.isFile) return emptyList()
         return runCatching {
-            json.decodeFromString<ChatSourceList>(file.readText()).items
+            json.decodeFromString<ChatSourceList>(file.readText()).items.filter { it.provider == "android_notifications" }
         }.getOrElse { emptyList() }
     }
 

@@ -56,6 +56,8 @@ class AgentSettings:
     prefetch_limit: int = 2
     model: str = config.DEFAULT_LLM
     asr_device: str = config.ASR_DEVICE
+    summary_mode: str = config.SUMMARY_MODE
+    hotwords: str = config.ASR_HOTWORDS
 
     @classmethod
     def from_env(cls, server_url: str = "") -> "AgentSettings":

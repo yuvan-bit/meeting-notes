@@ -46,7 +46,12 @@ fun TodoEditScreen(
     val context = LocalContext.current
     val container = (context.applicationContext as MeetingApp).container
     val state by container.todoStore.state.collectAsState()
-    val existing = todoId?.let { id -> state.items.firstOrNull { it.id == id } }
+    val key = remember(todoId) { state.items.firstOrNull { it.id == todoId }?.reminderKey ?: todoId }
+    val existing = state.items.firstOrNull { it.id == todoId || it.reminderKey == key }
+    if (todoId != null && existing == null) {
+        OutlinedButton(onClick = onDone) { Text("待办已不存在，返回列表") }
+        return
+    }
     var title by remember(todoId) { mutableStateOf(existing?.title.orEmpty()) }
     var detail by remember(todoId) { mutableStateOf(existing?.detail.orEmpty()) }
     var priority by remember(todoId) { mutableStateOf(existing?.priority ?: "normal") }

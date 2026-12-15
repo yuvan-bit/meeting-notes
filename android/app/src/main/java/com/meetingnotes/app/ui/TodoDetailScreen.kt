@@ -42,7 +42,8 @@ fun TodoDetailScreen(
     val context = LocalContext.current
     val container = (context.applicationContext as MeetingApp).container
     val state by container.todoStore.state.collectAsState()
-    val todo = state.items.firstOrNull { it.id == todoId }
+    val reminderKey = remember(todoId) { state.items.find { it.id == todoId }?.reminderKey }
+    val todo = state.items.firstOrNull { it.id == todoId || it.reminderKey == (reminderKey ?: todoId) }
     var confirmDelete by remember { mutableStateOf(false) }
 
     Column(
@@ -87,8 +88,9 @@ fun TodoDetailScreen(
                 }
                 Text(
                     buildList {
-                        if (todo.dueText.isNotBlank()) add(todo.dueText)
-                        else if (!todo.dueDate.isNullOrBlank()) add(todo.dueDate)
+                        val absolute = runCatching { java.time.Instant.parse(todo.dueAt).atZone(java.time.ZoneId.systemDefault())
+                            .format(java.time.format.DateTimeFormatter.ofPattern("M月d日 HH:mm")) }.getOrNull()
+                        (absolute ?: todo.dueDate ?: todo.dueText).takeIf { it.isNotBlank() }?.let { add(it) }
                         if (todo.dueInferred) add("按消息时间推算")
                     }.joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
@@ -108,6 +110,7 @@ fun TodoDetailScreen(
                     color = if (todo.suggestedDone) MaterialTheme.colorScheme.tertiary
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                todo.latestCorrection?.let { Text("最新更正 · $it", color = MaterialTheme.colorScheme.primary) }
                 if (todo.evidence.isNotBlank()) {
                     Card(
                         colors = CardDefaults.cardColors(
@@ -122,11 +125,24 @@ fun TodoDetailScreen(
                     }
                 }
                 Text(
-                    "置信度：${(todo.confidence * 100).toInt()}%" +
+                    "置信度：${(minOf(todo.confidence, todo.ownerConfidence) * 100).toInt()}%" +
                         if (todo.forMe) "" else " · 可能不是给我的",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+        if (todo.status == "suggested") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    container.todoStore.localUpdate(todo.id, com.meetingnotes.app.data.TodoUpdateRequest(
+                        status = "open", forMe = true, assignee = "me", ownerConfidence = 1.0))
+                    TodoSyncScheduler.enqueue(context)
+                }) { Text("我来做") }
+                OutlinedButton(onClick = {
+                    container.todoStore.localStatus(todo.id, "dismiss")
+                    TodoSyncScheduler.enqueue(context)
+                }) { Text("与我无关") }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -135,7 +151,7 @@ fun TodoDetailScreen(
                     container.todoStore.localStatus(todo.id, "reopen")
                     TodoSyncScheduler.enqueue(context)
                 }) { Text("重新打开") }
-            } else {
+            } else if (todo.status == "open") {
                 Button(onClick = {
                     container.todoStore.localStatus(todo.id, "complete")
                     TodoSyncScheduler.enqueue(context)
@@ -144,7 +160,7 @@ fun TodoDetailScreen(
             OutlinedButton(onClick = { onEdit(todo.id) }) { Text("编辑") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = {
+            if (todo.status == "open") OutlinedButton(onClick = {
                 container.todoStore.localStatus(todo.id, "dismiss")
                 TodoSyncScheduler.enqueue(context)
             }) { Text("忽略") }
@@ -162,7 +178,7 @@ fun TodoDetailScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
-                    container.todoStore.localStatus(todoId, "delete")
+                    todo?.let { container.todoStore.localStatus(it.id, "delete") }
                     TodoSyncScheduler.enqueue(context)
                     onBack()
                 }) { Text("删除", color = MaterialTheme.colorScheme.error) }

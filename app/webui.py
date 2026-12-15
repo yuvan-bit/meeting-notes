@@ -4,11 +4,12 @@ import os
 import subprocess
 import sys
 import traceback
+import webbrowser
 from pathlib import Path
 
 import gradio as gr
 
-from . import config
+from . import config, web_summary
 from .audio import format_ts
 from .health import run_checks
 from .library import (
@@ -46,6 +47,10 @@ TEXT_SUFFIXES = {".md", ".txt", ".json", ".srt", ".csv", ".log"}
 
 
 def _status_markdown(result: JobResult) -> str:
+    summary = (
+        f"摘要模型 {result.summary_model} · {result.summary_chunks} 段"
+        if result.summary_status == "ready" else result.summary
+    )
     lines = [
         "### 处理完成，已归档到资料库",
         "",
@@ -54,8 +59,7 @@ def _status_markdown(result: JobResult) -> str:
         f"- 任务：`{result.job_id}`",
         f"- 音频时长：{format_ts(result.duration_s * 1000)}",
         f"- 转写设备：`{result.asr_device}`",
-        f"- 摘要模型：`{result.summary_model}`（num_gpu={result.summary_num_gpu}，"
-        f"分段 {result.summary_chunks}）",
+        f"- {summary}",
         f"- 总耗时：{result.elapsed_s}s",
         f"- 资料库目录：`{result.output_dir}`",
     ]
@@ -71,6 +75,61 @@ def _entry_choices(entries: list[dict]) -> list[tuple[str, str]]:
         for entry in entries
         if entry.get("job_id")
     ]
+
+
+def _selected(job_id):
+    entry = _find_entry(job_id)
+    if entry is None:
+        raise gr.Error("请先在资料库中选择记录。")
+    return entry
+
+
+def prepare_material(job_id, terms, mask):
+    try:
+        return (*web_summary.prepare(_selected(job_id), terms or "", mask), None, "", False)
+    except (OSError, ValueError) as exc:
+        raise gr.Error(str(exc)) from exc
+
+
+def export_material(job_id, state, text):
+    try:
+        return web_summary.export_material(_selected(job_id), state or {}, text or "")
+    except (OSError, ValueError) as exc:
+        raise gr.Error(str(exc)) from exc
+
+
+def save_summary(job_id, state, provider, answer, confirmed, type_filter, search):
+    try:
+        web_summary.save_answer(_selected(job_id), state or {}, provider, answer or "", confirmed)
+    except (OSError, ValueError) as exc:
+        raise gr.Error(str(exc)) from exc
+    entries = filter_entries(list_entries(), type_filter, search)
+    if not any(e["job_id"] == job_id for e in entries):
+        entries.insert(0, _selected(job_id))
+    gr.Info("总结已存入资料库。旧版本保留在 versions 文件夹，点击同步到手机可更新云端。")
+    return gr.update(choices=_entry_choices(entries), value=job_id), _library_overview(entries), *show_library_entry(job_id)
+
+
+def read_answer(path):
+    if not path:
+        return ""
+    file = Path(path)
+    if file.suffix.lower() not in {".md", ".txt"} or file.stat().st_size > 1_200_000:
+        raise gr.Error("请选用不超过 1.2 MB 的 Markdown 或 TXT 文件。")
+    try:
+        return file.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise gr.Error("请将文件另存为 UTF-8。") from exc
+
+
+def launch_provider(provider):
+    url = web_summary.PROVIDERS.get(provider)
+    if not url:
+        return "请在浏览器打开你选用的服务。"
+    # A desktop webview has its own browser profile. Use the user's normal browser instead.
+    if webbrowser.open(url, new=2):
+        return f"已请求默认浏览器打开 {provider}。没有发送逐字稿。"
+    return f"未能打开默认浏览器，可直接访问 [{provider}]({url})。"
 
 
 def _find_entry(job_id: str | None) -> dict | None:
@@ -166,6 +225,8 @@ def sync_library_entry(job_id: str | None) -> str:
     except Exception as exc:
         traceback.print_exc()
         return f"同步失败：{exc}"
+    if entry.get("cloud_job_id"):
+        return "已更新原手机笔记，下拉刷新可查看新总结。"
     if result.get("duplicate"):
         return f"这篇已在手机端，已刷新为本地最新内容（`{result.get('note_id')}`）。"
     return f"已同步到手机，打开 App 下拉刷新即可看到（`{result.get('note_id')}`）。"
@@ -197,6 +258,7 @@ def process(
     speaker_map: str,
     model: str,
     content_type: str,
+    summary_mode: str = config.SUMMARY_MODE,
     progress=gr.Progress(),
 ):
     if not file_path:
@@ -213,6 +275,7 @@ def process(
             hotwords=hotwords or "",
             speaker_map_text=speaker_map or "",
             model=model or config.DEFAULT_LLM,
+            summary_mode=summary_mode,
             content_type=content_type or "auto",
             progress=on_progress,
         )
@@ -232,13 +295,13 @@ def build_demo() -> gr.Blocks:
     with gr.Blocks(title="本地会议与课程纪要工作台") as demo:
         gr.Markdown(
             "# 本地会议与课程纪要工作台\n"
-            "音频、转写和纪要全部留在本机。FunASR 负责中文转写与说话人分离，"
-            "Ollama 上的 Qwen3.5 负责生成会议纪要或课程笔记。\n\n"
-            "- 处理完成后自动按 **时间 / 类型 / 主题** 归档到内置资料库，可直接在下方浏览。\n"
-            "- 支持常见音频和视频文件；线上会议建议优先使用平台云录制导出后上传。\n"
-            "- 8GB 显存下 ASR 与 9B 摘要模型串行使用；显存不足会自动降级到部分卸载或 CPU。"
+            "录音在电脑上转写。选择网页 AI 后先归档逐字稿，在 **资料库 → 网页总结** 中预览材料并导入答案。"
+            "工作台不会自动将内容发送给第三方 AI。"
         )
 
+        with gr.Row():
+            open_summary = gr.Button("进入资料库 · 网页总结", size="sm")
+            open_term = gr.Button("整学期导入 · 多通知核对", size="sm")
         with gr.Row():
             file_input = gr.File(
                 label="会议 / 课程录音或视频",
@@ -254,16 +317,23 @@ def build_demo() -> gr.Blocks:
                     value="auto",
                     info="自动识别依据转写内容中的关键词，识别不准时可手动指定。",
                 )
+                summary_input = gr.Dropdown(
+                    label="总结方式",
+                    choices=[("网页 AI · 稍后导入", "web"), ("仅转写", "transcript_only"), ("本地 Ollama", "local")],
+                    value=config.SUMMARY_MODE,
+                )
                 model_input = gr.Dropdown(
-                    label="摘要模型",
+                    label="本地摘要模型",
+                    visible=config.SUMMARY_MODE == "local",
                     choices=[config.DEFAULT_LLM, config.FAST_LLM],
                     value=config.DEFAULT_LLM,
-                    info="9B 质量更好；4B 更快，显存紧张时会自动降级。",
                 )
+                summary_input.change(lambda mode: gr.update(visible=mode == "local"), summary_input, model_input)
 
         with gr.Row():
             hotwords_input = gr.Textbox(
                 label="热词（可选）",
+                value=config.ASR_HOTWORDS,
                 placeholder="产品名 人名 项目代号 课程术语，用空格分隔",
                 scale=1,
             )
@@ -274,12 +344,12 @@ def build_demo() -> gr.Blocks:
             )
 
         with gr.Row():
-            run_button = gr.Button("开始转写并生成纪要 / 笔记", variant="primary", scale=2)
+            run_button = gr.Button("开始转写", variant="primary", scale=2)
             check_button = gr.Button("环境自检", scale=1)
 
         status_output = gr.Markdown("等待上传文件。")
 
-        with gr.Tabs():
+        with gr.Tabs() as main_tabs:
             with gr.Tab("纪要 / 笔记"):
                 minutes_output = gr.Markdown()
             with gr.Tab("逐字稿"):
@@ -290,7 +360,7 @@ def build_demo() -> gr.Blocks:
                 )
             with gr.Tab("下载文件"):
                 files_output = gr.File(label="输出文件", file_count="multiple")
-            with gr.Tab("资料库"):
+            with gr.Tab("资料库", id="library"):
                 with gr.Row():
                     type_filter = gr.Dropdown(
                         label="筛选类型",
@@ -315,7 +385,28 @@ def build_demo() -> gr.Blocks:
                     open_button = gr.Button("打开所在文件夹", size="sm")
                     sync_button = gr.Button("同步到手机", size="sm")
                     library_status = gr.Markdown("选择一条记录可预览内容。")
-                with gr.Tabs():
+                with gr.Tabs() as library_tabs:
+                    with gr.Tab("网页总结", id="web"):
+                        state = gr.State({})
+                        gr.Markdown("**1 · 准备逐字稿**　可手动替换姓名或内部词汇。请核对预览，只提交允许外发的文字。")
+                        terms = gr.Textbox(label="需要替换的词语", placeholder="用逗号分隔，例如姓名、学号、项目名称",
+                                           info="修改替换词或隐藏选项会清空材料预览，请重新生成并核对。")
+                        mask = gr.Checkbox(value=True, label="尝试隐藏手机号、邮箱和身份证号")
+                        prepare_button = gr.Button("生成提示词与材料预览", variant="primary")
+                        prompt = gr.Textbox(label="提示词", lines=4, buttons=["copy"], interactive=False)
+                        material = gr.Textbox(label="提交前可继续编辑", lines=8, max_lines=16, buttons=["copy"], interactive=True)
+                        export_button = gr.Button("将上方材料另存为 TXT")
+                        exported = gr.File(label="供网页上传的文字材料", interactive=False)
+                        gr.Markdown("**2 · 在网页提交**　请自行粘贴提示词与材料，或上传 TXT。工作台只打开主页。")
+                        with gr.Row():
+                            provider = gr.Dropdown(choices=list(web_summary.PROVIDERS), value="Kimi", label="答案来源")
+                            open_provider = gr.Button("用默认浏览器打开")
+                        browser_status = gr.Markdown()
+                        gr.Markdown("**3 · 保存答案**　核对引文、负责人和期限后保存。历史版本在本条记录的 versions 目录。")
+                        answer_file = gr.File(label="可选，读取答案文件", file_types=[".md", ".txt"], type="filepath")
+                        answer = gr.Textbox(label="粘贴或编辑网页回答", lines=8, max_lines=20, interactive=True)
+                        confirm = gr.Checkbox(value=False, label="答案没有稿件编号，我已人工确认与当前记录匹配")
+                        save_button = gr.Button("保存到当前记录", variant="primary")
                     with gr.Tab("纪要 / 笔记"):
                         library_minutes = gr.Markdown()
                     with gr.Tab("逐字稿"):
@@ -331,6 +422,8 @@ def build_demo() -> gr.Blocks:
                         height=320,
                     )
                     explorer_preview = gr.Markdown()
+            from . import semester_ui
+            semester_ui.mount(launch_provider)
             with gr.Tab("环境自检"):
                 env_output = gr.Markdown()
 
@@ -342,6 +435,7 @@ def build_demo() -> gr.Blocks:
                 speakers_input,
                 model_input,
                 type_input,
+                summary_input,
             ],
             outputs=[status_output, minutes_output, transcript_output, files_output],
         ).then(
@@ -356,6 +450,26 @@ def build_demo() -> gr.Blocks:
             ],
         )
         check_button.click(run_checks, inputs=None, outputs=env_output)
+        open_summary.click(
+            lambda: (gr.update(selected="library"), gr.update(selected="web")),
+            None, [main_tabs, library_tabs], scroll_to_output=True,
+        )
+        open_term.click(lambda: gr.update(selected="semester"), None, main_tabs, scroll_to_output=True)
+        open_provider.click(launch_provider, provider, browser_status)
+        prepare_button.click(prepare_material, [library_select, terms, mask], [state, prompt, material, exported, answer, confirm])
+        for setting in (terms, mask):
+            setting.input(lambda: ({}, "", "", None, False), None, [state, prompt, material, exported, confirm], queue=False)
+        material.input(lambda: None, None, exported, queue=False)
+        export_button.click(export_material, [library_select, state, material], exported)
+        answer_file.upload(read_answer, answer_file, answer)
+        save_button.click(
+            save_summary, [library_select, state, provider, answer, confirm, type_filter, search_input],
+            [library_select, library_overview, library_minutes, library_transcript, library_files, library_status],
+        )
+        library_select.change(
+            lambda: ({}, "", "", None, "", False, None, "", True), None,
+            [state, prompt, material, exported, answer, confirm, answer_file, terms, mask],
+        )
 
         refresh_button.click(
             refresh_library,

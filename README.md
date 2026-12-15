@@ -1,20 +1,22 @@
 # 会议记录（Meeting Notes）
 
-本地优先的会议 / 课程录音转写与纪要工具。桌面端默认用 FunASR 完成中文转写、标点和说话人分离，也可切换到 faster-whisper，用 Ollama 生成结构化纪要；安卓端负责录音与断点上传；PC 联网时自动预取待转写音频，空闲时在本机转写，恢复联网后把结果同步回去。
+本地优先的会议和课程录音工具。安卓端支持录音和断点上传，电脑可预取音频并在空闲时用 FunASR 或 faster-whisper 转写。默认先保存逐字稿，再由你在工作台准备材料，手动提交给所选网页 AI 并导回回答。也可只转写或选择本地 Ollama。详见[网页总结使用指南](docs/web-summary.md)。
 
 音频默认只在本机处理；云端控制面只做配对、任务队列、文件中转和笔记存储，不运行 ASR/LLM。远程访问通过 Tailscale Serve 发布到 tailnet 内，不开放公网端口。
 
 ## 功能
 
+工作台新增[电脑微信补采、学期课表和多通知核对](docs/wechat-review.md)。电脑补采为实验功能，默认关闭。手机日历导入需要 Android 客户端 0.4.1。
+
 - **本地转写**：支持常见音频/视频文件，自动转成 16kHz WAV 后送入 FunASR；超过 30 分钟的长录音按停顿自动分段、逐段识别后合并时间轴。可设 `MEETING_ASR_ENGINE=whisper` 改用 faster-whisper：超过 10 分钟自动分段（目标 10 分钟、最长 15 分钟），装载前检查空闲显存（默认低于 2.5GB 直接用 CPU），GPU 失败自动降级 CPU，Whisper 不可用时回退 FunASR。
-- **会议 / 课程**：自动判断内容类型，分别生成会议纪要和课程笔记。
+- **会议和课程**按内容类型准备提示词，支持替换姓名等词语、预览文字、导入回答、检查段号和保留旧版纪要。
 - **说话人分离**：FunASR 模式使用 cam++ 声纹聚类，可在生成前手工映射 `0=张三,1=李四`；Whisper 模式暂不区分说话人，统一标记为「发言人0」。
 - **分类归档**：按 `年/月/日期_类型_主题` 写入资料库，同时生成 Markdown 纪要、逐字稿和元数据。
 - **本机工作台**：Gradio 界面浏览资料库、上传处理、查看进度。
 - **托盘客户端**：常驻内存约 40MB；关闭工作台窗口即释放 WebUI 与浏览器窗口，再次启动只重开窗口。
 - **安卓 App**：录音/暂停/续录、前台上传与并发分片断点续传、笔记本地缓存秒开、笔记列表与搜索、Markdown 预览、附件下载、应用内检查更新。
-- **聊天待办（可选，默认关闭）**：用户主动开启通知使用权后，只读取白名单微信/企业微信会话的新通知；手机批量上传，PC 用本地小模型提取待办，按截止时间自动分组；每日 08:30 摘要。聊天原文 24 小时后删除，待办和 200 字证据长期保留。支持手动转发文本补录。待办走独立的 `todos` 推送通道和独立通知渠道：电脑处理完成后立即提醒手机，不与会议笔记通知混用；App 进程被系统杀死时由 15 分钟同步和每日摘要兜底。
-- **空闲代理**：服务器有新音频时通过长连接立即通知电脑；电脑常驻一个轻量监听（约 28MB，无 GPU），联网时预取未转写音频到本地队列，空闲满 10 分钟、接电源、CPU/GPU 低负载时离线转写，联网后自动回传。另有 30 分钟定时拉取兜底；Ollama 只在确定开始处理任务时启动，任务结束释放。
+- **聊天待办**默认关闭。在主手机上选定微信或企业微信会话并设置昵称、组别和角色。手机离线即可识别明确的行动要求，归属不明的进入「待确认」。待办页和桌面小组件显示下一件事，支持截止前提醒、稍后提醒和完成。详见[同机采集与提醒](docs/phone-reminders.md)。
+- **空闲代理**通过长连接接收新音频通知，每 30 分钟另有定时拉取。联网时预取音频到本地队列，空闲满 10 分钟、接电源、CPU/GPU 低负载时转写，联网后自动回传。网页总结和仅转写模式不启动 Ollama。
 - **保留策略**：服务器音频最多 5GB、最多 30 天；笔记和转写稿永久保留，置顶记录不自动清理。
 
 ## 架构
@@ -28,7 +30,7 @@
 │  PC 空闲代理 │ ◀─────────────────────────────────────────┘
 │  FunASR     │
 │  / Whisper  │
-│  Ollama     │ ──▶ 本地资料库（Markdown / 逐字稿 / 元数据）
+│  可选 Ollama │ ──▶ 本地资料库（Markdown / 逐字稿 / 元数据）
 └──────────────┘
 ```
 
@@ -53,7 +55,7 @@ assets/             图标
 - Windows 10/11（托盘与应用窗口逻辑仅适配 Windows）
 - Python 3.11（64 位）
 - [ffmpeg](https://ffmpeg.org/) 与 ffprobe 已加入 `PATH`，或放到 `data/tools/ffmpeg/bin`（应用会自动加入 `PATH`）
-- [Ollama](https://ollama.com/)，默认模型 `qwen3.5:9b` 和 `qwen3.5:4b`
+- 可选 [Ollama](https://ollama.com/)，用于本地总结或电脑端聊天分析，默认模型为 `qwen3.5:9b` 和 `qwen3.5:4b`
 - 可选 NVIDIA GPU；CPU 也能跑，但速度较慢。Whisper 在空闲显存低于 2.5GB 时自动使用 CPU。
 
 **云端**
@@ -72,8 +74,9 @@ python -m venv .venv
 pip install torch --index-url https://download.pytorch.org/whl/cu128
 pip install -r requirements.txt
 
-# 首次运行会下载 FunASR 模型到 models/，需要数 GB 空间
+# 先检查环境，再预加载所选转写模型。首次下载 FunASR 需要数 GB 空间
 .venv\Scripts\python.exe -m app.cli --check
+.venv\Scripts\python.exe -m app.cli --preload
 
 # 可选：使用 Whisper 引擎时再下载（约 484MB）
 pip install huggingface_hub
@@ -87,15 +90,15 @@ huggingface-cli download Systran/faster-whisper-small --local-dir models\faster-
 .venv\Scripts\python.exe -m app.cli "D:\recordings\lesson.mp4" --type course --speakers "0=张老师,1=李同学"
 ```
 
-`--type` 可选 `auto`、`meeting`、`course`。结果写入 `data/library/`。
+`--type` 可选 `auto`、`meeting`、`course`。结果写入 `data/library/`。默认 `--summary-mode web` 让记录进入「待总结」。仅转写用 `--summary-mode transcript_only`，本地总结用 `--summary-mode local`。单独指定 `--model` 也会启用本地总结。
 
 启动界面：
 
-- `start.bat`：打开本机工作台（Gradio）。
+- `start.bat` 启动 Gradio 服务，按终端显示的本机地址访问工作台。
 - `start_client.bat`：启动托盘客户端，并打开工作台；关闭工作台窗口后托盘继续运行。
 - `start_agent.bat`：前台运行云代理，便于调试。
 
-Ollama 不在客户端启动时拉起；空闲代理确认有任务后才启动 Ollama，摘要完成后卸载模型，任务结束且由代理启动时停止。Ollama 的开机启动默认已关闭。
+打开工作台的「进入资料库 · 网页总结」，选择记录，点「生成提示词与材料预览」。核对外发范围后，在网页手动提交提示词和材料。将回答粘回工作台或读取 UTF-8 文件，核对来源和期限后点「保存到当前记录」。已配对的电脑可点「同步到手机」。详细步骤和版本冲突处理见[网页总结使用指南](docs/web-summary.md)。
 
 ## 云端部署
 
@@ -155,11 +158,11 @@ powershell -ExecutionPolicy Bypass -File tools\install_agent_task.ps1
 
 安装脚本注册三个计划任务：
 
-- `MeetingNotesCloudAgent`：每 30 分钟执行一次 `app.cloud_agent run --once`，拉取服务器未转写音频；只有判定可以开始任务且本地确实有音频时才启动 Ollama，任务结束后释放。
+- `MeetingNotesCloudAgent` 每 30 分钟执行一次 `app.cloud_agent run --once`，拉取服务器未转写音频。只有本地总结模式才会尝试启动 Ollama。
 - `MeetingNotesNotifyListener`：登录后常驻，保持一条服务器长连接；服务器收到新音频时立即触发一次代理。
 - `MeetingNotesChatAgent`：登录后常驻，长轮询聊天批次；会议任务运行时等待安全点，避免同时抢占 GPU。
 
-旧的 `OllamaKeepAlive` 会在安装或卸载脚本运行时自动移除。Ollama 不再开机自启，也不再每 5 分钟保活。聊天代理只在你主动开启「聊天待办」并授予通知使用权后才会上传聊天消息。
+旧的 `OllamaKeepAlive` 会在安装或卸载脚本运行时自动移除。Ollama 不再开机自启，也不再每 5 分钟保活。自动采集依赖通知使用权、采集开关和白名单。手动分享的文字也会进入待上传队列，关掉开关不会撤回已入队的消息。
 
 卸载任务：
 
@@ -173,7 +176,7 @@ powershell -ExecutionPolicy Bypass -File tools\install_agent_task.ps1 -Uninstall
 .venv\Scripts\python.exe -m app.cloud_agent push "data\library\2026\10\<条目目录>"
 ```
 
-同步以 `设备 + 本地 job_id` 去重，重复执行只会刷新内容，不会在手机上产生副本。只上传纪要与逐字稿，不上传音频和本机路径信息。
+本地条目按设备和本地任务编号去重。同步会上传纪要和原始转写文件，不上传音频。由本版代理处理的手机录音带有 `cloud_job_id`，导入总结后可在支持版本校验的服务器上更新原笔记。旧版记录缺少这个字段时按本地条目处理。
 
 ### 4. 安装手机 App
 
@@ -218,7 +221,9 @@ sudo -u meeting .venv/bin/python -m server.cli publish-apk /path/meeting-notes.a
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
-| `MEETING_LLM` | `qwen3.5:9b` | 摘要模型 |
+| `MEETING_SUMMARY_MODE` | `web` | 工作台、命令行和代理的默认总结方式，可选 `web`、`transcript_only`、`local` |
+| `MEETING_ASR_HOTWORDS` | 空 | 本机转写及代理的默认热词，以空格分隔 |
+| `MEETING_LLM` | `qwen3.5:9b` | 本地摘要模型 |
 | `MEETING_LLM_FAST` | `qwen3.5:4b` | 快速模型 |
 | `MEETING_ASR_ENGINE` | `funasr` | `funasr` / `whisper`；Whisper 初始化或装载失败时自动回退 FunASR |
 | `MEETING_ASR_DEVICE` | `auto` | `auto` / `cuda` / `cpu` |
@@ -251,7 +256,7 @@ sudo -u meeting .venv/bin/python -m server.cli publish-apk /path/meeting-notes.a
 
 ## 排障
 
-- **摘要报「所有本地摘要模型配置均失败」**：先执行 `ollama list` 和 `ollama show <模型>`。模型出现在列表里、但 `ollama show` 返回 `model not found`，说明清单还在、权重 blob 被清理软件删掉了，重新 `ollama pull <模型>` 即可；本仓库的 `--check` 会逐个 `/api/show` 校验，不再只看列表。
+- **本地总结失败**时先查看资料库中的逐字稿，可改用网页整理。检查 Ollama 时执行 `ollama list` 和 `ollama show <模型>`。只有启动环境设为 `MEETING_SUMMARY_MODE=local` 时，`--check` 才检查 Ollama。
 - **代理把任务移进 `data/cloud/orphaned/`**：修好 Ollama / ffmpeg 后先 `python -m app.cloud_agent requeue --dry-run` 预览，再去掉 `--dry-run` 放回预取队列；失败次数会归零，并按音频时长从短到长排队。
 - **断网时转写失败**：确认 `models/modelscope/models/` 下已有 Paraformer、VAD、标点、cam++ 四个模型快照。应用会把本地快照目录直接交给 FunASR，命中缓存时不访问 ModelScope。
 - **日志显示「Whisper 不可用，改用 FunASR」**：`models/faster-whisper-small/model.bin` 不存在，或 GPU 装载失败。模型缺失时按上面的命令下载；只想用 CPU 可设 `MEETING_ASR_DEVICE=cpu`；确认 `torch` 是 CUDA 版本（CTranslate2 需要 cuBLAS/cuDNN，程序会自动把 `torch/lib` 加入 DLL 搜索路径）。
@@ -268,15 +273,15 @@ pytest -q server/tests tests
 
 ## 交接
 
-当前部署状态、未提交改动、已知问题和待办事项见 [HANDOFF.md](HANDOFF.md)。
+开发进度和待验证事项见[开发交接](docs/development/NEXT_SESSION.md)，历史部署记录见 [HANDOFF.md](HANDOFF.md)。
 
 ## 数据与隐私
 
 - 本地音频、转写和纪要默认只写入 `data/`，不会上传，除非配置了云端代理。
 - 云端设备令牌保存在 `data/cloud/agent.json`；服务端只存令牌哈希。安卓端令牌使用 Android Keystore AES-GCM 加密保存，旧明文会在读取时迁移。
 - 云端音频默认 30 天后或被 LRU 清理；笔记与逐字稿不参与 5GB 配额。
-- 聊天待办默认关闭；开启后只采集用户加入白名单的会话，不读取聊天历史、不自动回复、不执行消息里的指令、不上传截图；聊天原文 24 小时内清除。请只监控自己参与的会话，并自行确认是否符合微信/企业微信条款和当地法律。
-- 项目没有遥测；除配置的云端地址外不会主动外连。
+- 聊天待办默认关闭；开启后只采集用户加入白名单的会话，不读取聊天历史、不自动回复、不执行消息里的指令、不上传截图；原文缓存有效期 24 小时，待办和短证据另行保留。请只监控自己参与的会话，并自行确认是否符合微信/企业微信条款和当地法律。
+- 首次下载模型需要联网。网页总结只在你选择打开时请求默认浏览器访问服务主页。提交文字或文件会让对应平台收到内容，自动隐藏可能遗漏信息，请先核对预览。网页脱敏不改变原始逐字稿及配对服务器同步内容。
 - 录音前请确认已获得所有参与者同意，并遵守当地法律与组织规定。
 
 ## 许可证

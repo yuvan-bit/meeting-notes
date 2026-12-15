@@ -252,11 +252,14 @@ fun RecordScreen() {
                                 Text(
                                     if (recordingState.paused) {
                                         "已暂停 · 音频仍保存在本机"
+                                    } else if (recordingState.noSignal) {
+                                        "连续 15 秒未检测到声音，请检查麦克风开关或其他录音应用"
                                     } else {
                                         "正在录音 · 已保存在本机"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (recordingState.noSignal) MaterialTheme.colorScheme.error
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),

@@ -44,6 +44,8 @@ data class NoteItem(
     val pinned: Boolean = false,
     @SerialName("audio_available") val audioAvailable: Boolean = false,
     val files: List<NoteFile> = emptyList(),
+    @SerialName("summary_status") val summaryStatus: String = "ready",
+    @SerialName("updated_at") val updatedAt: String? = null,
 )
 
 @Serializable
@@ -74,6 +76,8 @@ data class NoteDetail(
     val pinned: Boolean = false,
     @SerialName("audio_available") val audioAvailable: Boolean = false,
     val files: List<NoteFile> = emptyList(),
+    @SerialName("summary_status") val summaryStatus: String = "ready",
+    @SerialName("updated_at") val updatedAt: String? = null,
     @SerialName("minutes_markdown") val minutesMarkdown: String = "",
     val meta: JsonObject? = null,
 )

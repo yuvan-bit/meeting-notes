@@ -88,6 +88,7 @@ def push_entry(entry: dict, client: CloudClient | None = None) -> dict:
         "content_type": str(entry.get("type") or "meeting"),
         "topic": str(entry.get("topic") or root.name)[:200],
         "summary": " ".join(str(entry.get("summary") or "").split())[:500],
+        "summary_status": entry.get("summary_status", "ready"),
         "duration_s": float(entry.get("duration_s") or 0),
         "created_at": _utc_created(str(entry.get("created_at") or "")),
     }
@@ -95,6 +96,16 @@ def push_entry(entry: dict, client: CloudClient | None = None) -> dict:
     owned = client is None
     client = client or CloudClient(credentials.server_url, credentials.token)
     try:
+        if entry.get("cloud_job_id"):
+            if not entry.get("summary_parents"):
+                raise LocalImportError("手机录音已由后台代理同步。导入网页总结后可在这里更新。")
+            return client.sync_summary(entry["cloud_job_id"], {
+                "topic": payload["topic"], "summary": payload["summary"],
+                "provider": entry.get("summary_model", "其他"),
+                "minutes": (root / "minutes.md").read_text(encoding="utf-8"),
+                "transcript_sha256": entry["transcript_sha256"],
+                "parents": entry["summary_parents"],
+            })
         return client.import_note(payload, paths)
     except CloudError as exc:
         raise LocalImportError(str(exc)) from exc

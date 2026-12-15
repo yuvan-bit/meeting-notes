@@ -26,7 +26,9 @@ class DailyDigestWorker(
         if (!settings.isPaired || !settings.digestEnabled) return Result.success()
         if (settings.deviceKind == "capture") return Result.success()
         runCatching { TodoSync.sync(container.api, container.todoStore) }
-        val sections = TodoGrouping.group(container.todoStore.items())
+        val sections = TodoGrouping.group(container.todoStore.items().filter {
+            it.forMe || (it.status == "suggested" && it.assignee == "unknown")
+        })
         val byGroup = sections.associateBy { it.group }
         val overdue = byGroup[TodoGroup.OVERDUE]?.items.orEmpty()
         val today = byGroup[TodoGroup.TODAY]?.items.orEmpty()

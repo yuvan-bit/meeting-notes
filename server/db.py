@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS notes (
     content_type TEXT NOT NULL,
     topic TEXT NOT NULL,
     summary TEXT,
+    summary_status TEXT NOT NULL DEFAULT 'ready',
     dir_rel TEXT NOT NULL,
     files_json TEXT NOT NULL,
     created_at TEXT NOT NULL,
@@ -197,6 +198,8 @@ CREATE INDEX IF NOT EXISTS idx_chat_messages_source_time
     ON chat_messages(source_id, captured_at);
 CREATE INDEX IF NOT EXISTS idx_chat_messages_batch
     ON chat_messages(batch_id);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_device_msg
+    ON chat_messages(device_id, client_msg_id);
 
 CREATE TABLE IF NOT EXISTS todos (
     id TEXT PRIMARY KEY,
@@ -238,6 +241,16 @@ CREATE INDEX IF NOT EXISTS idx_todos_updated ON todos(updated_at);
 CREATE INDEX IF NOT EXISTS idx_todos_source_status ON todos(source_id, status);
 CREATE INDEX IF NOT EXISTS idx_todos_dedupe ON todos(source_id, dedupe_key);
 
+-- The phone can submit a task before the corresponding batch arrives. Keep only
+-- opaque message IDs here, even when the 24-hour raw message cache expires.
+CREATE TABLE IF NOT EXISTS todo_message_refs (
+    device_id TEXT NOT NULL,
+    client_msg_id TEXT NOT NULL,
+    todo_id TEXT NOT NULL REFERENCES todos(id) ON DELETE CASCADE,
+    PRIMARY KEY (device_id, client_msg_id, todo_id)
+);
+CREATE INDEX IF NOT EXISTS idx_todo_message_refs_todo ON todo_message_refs(todo_id);
+
 CREATE TABLE IF NOT EXISTS todo_events (
     id TEXT PRIMARY KEY,
     todo_id TEXT NOT NULL,
@@ -266,6 +279,8 @@ def init_db(path: str | Path) -> None:
     conn = connect(path)
     try:
         conn.executescript(SCHEMA)
+        if "summary_status" not in {row["name"] for row in conn.execute("PRAGMA table_info(notes)")}:
+            conn.execute("ALTER TABLE notes ADD COLUMN summary_status TEXT NOT NULL DEFAULT 'ready'")
         conn.execute("PRAGMA user_version=2")
         conn.commit()
     finally:

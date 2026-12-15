@@ -146,7 +146,8 @@ def test_batch_upload_idempotent_and_dedup(
     inbox_before = notify.current_version("inbox")
     notes_before = notify.current_version("notes")
 
-    response = _upload(client, phone["token"], [_message()])
+    replay = _message()
+    response = _upload(client, phone["token"], [replay])
     assert response.status_code == 201, response.text
     body = response.json()
     assert body["status"] == "queued"
@@ -161,7 +162,7 @@ def test_batch_upload_idempotent_and_dedup(
 
     after_first = notify.current_version("inbox")
     merged = _upload(
-        client, phone["token"], [_message()], client_batch_id="batch-2"
+        client, phone["token"], [replay], client_batch_id="batch-2"
     )
     assert merged.status_code == 201
     assert merged.json()["deduplicated"] is True
@@ -175,6 +176,93 @@ def test_batch_upload_idempotent_and_dedup(
         assert conn.execute("SELECT COUNT(*) AS n FROM chat_batches").fetchone()["n"] == 2
     finally:
         conn.close()
+
+
+def test_preserve_different_senders_times_and_corrections(client, settings):
+    phone, pc = _devices(client, settings)
+    text = "请在今天15:00前交实验报告到教务处"
+    msg = _message(text, client_msg_id="original")
+    changed = _message(text.replace("15", "16"), client_msg_id="corrected")
+    other = dict(msg, sender="李四", client_msg_id="second-author")
+    next_day = dict(msg, client_msg_id="tomorrow", posted_at="2030-01-02T00:00:00Z")
+    old = _message(text)
+    older = dict(old, posted_at="2026-01-02T01:00:00Z")
+    messages = [msg, changed, other, next_day, old, older]
+    _upload(client, phone["token"], messages)
+    retry = _upload(client, phone["token"], [dict(msg, captured_at=_at(1))], "retry")
+    assert retry.json()["deduplicated"]
+    batch = _next(client, pc["token"]).json()
+    assert [(m["sender"], m["text"]) for m in batch["messages"]] == [
+        (m["sender"], m["text"]) for m in messages
+    ]
+
+
+def test_phone_first_todo_keeps_manual_change_and_late_batch_link(client, settings):
+    phone, pc = _devices(client, settings)
+    headers = auth(phone["token"])
+    body = {"title": "发表格", "source_client_msg_id": "local-msg"}
+    assert client.get("/api/v1/todos", headers=headers).json()["supports_phone_actions"] is True
+    original = client.post("/api/v1/todos", json=body, headers=headers).json()
+    assert original["source_id"] is None
+    assert original["source_client_msg_ids"] == ["local-msg"]
+    url = f"/api/v1/todos/{original['id']}"
+    client.patch(url, json={"due_date": "2027-01-06"}, headers=headers)
+    _upload(client, phone["token"], [_message(client_msg_id="local-msg")])
+    batch = _next(client, pc["token"]).json()
+    result = _result(client, pc["token"], batch["batch_id"], [
+        _create_action(batch["messages"][0]["id"]),
+        {"action": "update", "todo_id": original["id"], "due_date": "2026-01-01",
+         "evidence": "明天下午3点"},
+        {"action": "cancel", "todo_id": original["id"], "reason": "过时的模型结果"},
+    ])
+    assert result.json()["todos_created"] == 0
+    items = client.get("/api/v1/todos", headers=headers).json()["items"]
+    assert len(items) == 1
+    assert items[0]["source_title"] == "项目群"
+    assert items[0]["title"] == original["title"]
+    assert items[0]["due_date"] == "2027-01-06"
+    client.post(url + "/complete", headers=headers)
+    retry = client.post("/api/v1/todos", json=body, headers=headers).json()
+    assert retry["duplicate"] and retry["status"] == "done"
+
+
+def test_ai_first_suggestion_merges_with_phone_then_schedule_idempotent(client, settings):
+    phone, pc = _devices(client, settings)
+    headers = auth(phone["token"])
+    _upload(client, phone["token"], [_message(client_msg_id="origin")])
+    batch = _next(client, pc["token"]).json()
+    result = _result(client, pc["token"], batch["batch_id"], [
+        _create_action(batch["messages"][0]["id"], evidence="编造的证据"),
+    ])
+    assert result.json()["warnings"]
+    first = client.get("/api/v1/todos", headers=headers).json()["items"][0]
+    assert first["status"] == "suggested" and first["evidence"] == ""
+    assert first["source_client_msg_ids"] == ["origin"]
+    body = {"title": "发表格", "source_client_msg_id": "origin", "status": "open"}
+    confirmed = client.post("/api/v1/todos", json=body, headers=headers).json()
+    assert confirmed["duplicate"] and confirmed["status"] == "open"
+    assert first["id"] == confirmed["id"]
+    url = f"/api/v1/todos/{first['id']}"
+    for mid, day in [("change1", 6), ("change2", 7), ("change1", 6)]:
+        body = {"due_date": f"2027-01-0{day}", "source_client_msg_id": mid}
+        changed = client.patch(url, json=body, headers=headers).json()
+    assert changed["due_date"] == "2027-01-07"
+    assert set(changed["source_client_msg_ids"]) == {"origin", "change1", "change2"}
+    client.patch(url, json={"due_date": "2027-01-09"}, headers=headers)
+    changed = client.patch(url, json={**body, "source_client_msg_id": "change3"}, headers=headers)
+    assert changed.json()["due_date"] == "2027-01-09"
+
+
+def test_phone_suggestions_and_separate_devices(client, settings):
+    body = {"title": "确定负责对象", "status": "suggested", "source_client_msg_id": "id-1",
+            "assignee": "unknown", "for_me": False}
+    ids = set()
+    for name in ["a", "b"]:
+        phone = pair(client, settings, "phone", name)
+        item = client.post("/api/v1/todos", json=body, headers=auth(phone["token"])).json()
+        assert item["status"] == "suggested" and not item["for_me"]
+        ids.add(item["id"])
+    assert len(ids) == 2
 
 
 def test_agent_create_update_cancel_and_complete(
@@ -269,7 +357,7 @@ def test_agent_create_update_cancel_and_complete(
         client,
         pc["token"],
         batch4["batch_id"],
-        [{"action": "cancel", "todo_id": todo["id"], "reason": "不用了"}],
+        [{"action": "cancel", "todo_id": todo["id"], "reason": "不用了", "evidence": "这个不用做了"}],
     )
     assert cancelled.status_code == 200
     final = client.get(

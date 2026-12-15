@@ -1,0 +1,39 @@
+[Unit]
+Description=Meeting Notes dedicated WeChat Linux desktop
+Wants=network-online.target meeting-wechat-inbox.service
+After=network-online.target meeting-wechat-inbox.service
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+User=meeting-wechat
+Group=meeting-wechat
+Environment=HOME=/var/lib/meeting-wechat XDG_RUNTIME_DIR=/run/meeting-wechat LANG=C.UTF-8 LANGUAGE=zh_CN
+WorkingDirectory=/opt/meeting-wechat/client
+StateDirectory=meeting-wechat
+RuntimeDirectory=meeting-wechat
+StateDirectoryMode=0700
+RuntimeDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" /usr/bin/dbus-run-session -- /usr/bin/python3 -B /opt/meeting-wechat/desktop.py
+Restart=on-failure
+RestartSec=20
+TimeoutStopSec=12
+MemoryHigh=440M
+MemoryMax=600M
+MemorySwapMax=192M
+CPUQuota=80%
+TasksMax=300
+LimitCORE=0
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+NoNewPrivileges=true
+InaccessiblePaths=-/var/lib/meeting-notes -/etc/meeting-notes.env -/opt/meeting-notes
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=multi-user.target

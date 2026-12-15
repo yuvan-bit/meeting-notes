@@ -34,8 +34,16 @@ android {
         applicationId = "com.meetingnotes.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.3.3"
+        versionCode = 13
+        versionName = "0.4.3"
+    }
+
+    // The device replay runner requires a separate sandbox and never runs against the installed app.
+    if (providers.gradleProperty("isolatedReplay").orNull == "true") {
+        defaultConfig.testInstrumentationRunner = "com.meetingnotes.app.ReplayInstrumentation"
+        buildTypes.getByName("debug") {
+            applicationIdSuffix = ".replay"
+        }
     }
 
     buildTypes {
@@ -66,6 +74,7 @@ android {
     }
 
     packaging {
+        jniLibs.useLegacyPackaging = true
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
 }
@@ -84,6 +93,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.24.3")
+    testRuntimeOnly("com.microsoft.onnxruntime:onnxruntime:1.24.3")
     implementation("io.noties.markwon:core:4.6.2")
     implementation("io.noties.markwon:ext-tables:4.6.2")
 

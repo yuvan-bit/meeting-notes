@@ -99,7 +99,32 @@ data class CaptureBufferState(
     val items: List<CapturedMessage> = emptyList(),
     @SerialName("hidden_content") val hiddenContent: Int = 0,
     @SerialName("last_capture_at") val lastCaptureAt: String? = null,
+    val expired: Int = 0,
+    val overflow: Int = 0,
+    val unmatched: Int = 0,
+    val replayed: Int = 0,
+    val empty: Int = 0,
+    val failures: Int = 0,
+    val accepted: Int = 0,
+    // Written in the same SQLite transaction as each new notification. Older versions
+    // cannot distinguish handled from discarded items, so do not replay old decisions.
+    val localPending: Set<String> = emptySet(),
+    val localChecked: Int = 0,
 )
+
+/** Rolling inbox notifications can repeat previously displayed lines without message timestamps. */
+data class NotificationWindow(val key: String, val posted: Long) {
+    companion object {
+        fun overlap(previous: List<String>, incoming: List<String>): Int {
+            // A lone message at a new time is a separate event, even with identical text.
+            if (incoming.size < 2) return 0
+            for (count in minOf(previous.size, incoming.size) downTo 1) {
+                if (previous.takeLast(count) == incoming.take(count)) return count
+            }
+            return 0
+        }
+    }
+}
 
 @Serializable
 data class DeviceHealthReport(

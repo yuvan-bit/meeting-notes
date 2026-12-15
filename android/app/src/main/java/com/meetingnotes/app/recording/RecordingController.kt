@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 data class RecordingUiState(
     val active: Boolean = false,
     val paused: Boolean = false,
+    val noSignal: Boolean = false,
     val startedAtMs: Long = 0L,
     val elapsedMs: Long = 0L,
     val title: String = "",
@@ -28,10 +29,10 @@ class RecordingController {
         )
     }
 
-    fun tick(elapsedMs: Long) {
+    fun tick(elapsedMs: Long, noSignal: Boolean = false) {
         val current = _state.value
         if (current.active) {
-            _state.value = current.copy(elapsedMs = elapsedMs)
+            _state.value = current.copy(elapsedMs = elapsedMs, noSignal = noSignal)
         }
     }
 
@@ -65,5 +66,18 @@ class RecordingController {
 
     fun clearNotice() {
         _state.value = _state.value.copy(notice = null)
+    }
+}
+
+/** A run of digital zeros suggests a blocked mic. A quiet room alone is not an error. */
+class SignalMonitor {
+    private var silentSince: Long? = null
+    fun sample(elapsedMs: Long, peak: Int?): Boolean {
+        if (peak != 0) {
+            silentSince = null
+            return false
+        }
+        if (silentSince == null) silentSince = elapsedMs
+        return elapsedMs - (silentSince ?: elapsedMs) >= 15_000L
     }
 }

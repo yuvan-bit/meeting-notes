@@ -37,9 +37,10 @@ object ChatHealthReporter {
         }
         val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE)
             as? ConnectivityManager
-        val network = connectivity?.activeNetwork
-        val capabilities = network?.let { connectivity.getNetworkCapabilities(it) }
-        val vpn = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        val vpn = runCatching {
+            connectivity?.activeNetwork?.let { connectivity.getNetworkCapabilities(it) }
+                ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        }.getOrNull()
         val listener = NotificationManagerCompat
             .getEnabledListenerPackages(context)
             .contains(context.packageName)

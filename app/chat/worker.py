@@ -80,11 +80,12 @@ class ChatWorker:
                 raise ChatModelError(f"模型输出无法解析：{second}") from second
             raw = repaired
 
+        parsed.verify_attribution(payload)
         return {
             "model": self.model,
             "latency_ms": int((time.monotonic() - started) * 1000),
             "actions": parsed.payload(),
-            "warnings": parsed.warnings,
+            "warnings": parsed.warnings[:50],
         }
 
     def _chat(self, user_text: str) -> str:

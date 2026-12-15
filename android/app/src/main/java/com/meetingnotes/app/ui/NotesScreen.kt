@@ -229,6 +229,7 @@ private fun NoteCard(note: NoteItem, onClick: () -> Unit) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TypeBadge(note.contentType)
+                if (note.summaryStatus != "ready") Text(if (note.summaryStatus == "pending") "  待总结" else "  仅转写", style = MaterialTheme.typography.labelSmall)
                 Spacer(Modifier.size(8.dp))
                 Text(
                     formatIsoDate(note.createdAt),

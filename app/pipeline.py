@@ -26,6 +26,7 @@ from .library import (
 )
 from .summarizer import (
     Summarizer,
+    SummaryMeta,
     parse_speaker_map,
     resolve_speaker_names,
     transcript_lines,
@@ -95,6 +96,7 @@ class JobResult:
     created_at: str = ""
     files: dict[str, str] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    summary_status: str = "ready"
 
 
 def _write(path: Path, content: str) -> None:
@@ -444,6 +446,9 @@ def run_pipeline(
     yield_check: Callable[[], bool] | None = None,
     resume_state: str | Path | None = None,
     pause_state_path: str | Path | None = None,
+    summary_mode: str = config.SUMMARY_MODE,
+    cloud_job_id: str = "",
+    recording_title: str = "",
 ) -> JobResult:
     def report_wait() -> None:
         if progress:
@@ -461,6 +466,9 @@ def run_pipeline(
             yield_check=yield_check,
             resume_state=resume_state,
             pause_state_path=pause_state_path,
+            summary_mode=summary_mode,
+            cloud_job_id=cloud_job_id,
+            recording_title=recording_title,
         )
 
 
@@ -475,7 +483,13 @@ def _run_pipeline(
     yield_check: Callable[[], bool] | None = None,
     resume_state: str | Path | None = None,
     pause_state_path: str | Path | None = None,
+    summary_mode: str = config.SUMMARY_MODE,
+    cloud_job_id: str = "",
+    recording_title: str = "",
 ) -> JobResult:
+    if summary_mode not in {"web", "local", "transcript_only"}:
+        raise PipelineError("不支持的总结方式")
+
     def report(fraction: float, message: str) -> None:
         if progress:
             progress(max(0.0, min(1.0, fraction)), message)
@@ -580,25 +594,32 @@ def _run_pipeline(
             ),
         )
 
-        report(0.7, f"启动本地摘要模型（{kind_label}模式）…")
-        summarizer = Summarizer(model, resolved_type)
-        try:
-            minutes, meta = summarizer.summarize(
-                segments,
-                names,
-                progress=lambda fraction, message: report(
-                    0.7 + 0.24 * fraction, message
-                ),
-            )
-        finally:
-            summarizer.unload()
+        result.summary_status = "transcript_only" if summary_mode == "transcript_only" else "pending"
+        meta = SummaryMeta(model="", num_gpu=None, chunks=0, elapsed_s=0.0)
+        minutes = ""
+        if summary_mode == "local":
+            report(0.7, f"启动本地摘要模型（{kind_label}模式）…")
+            summarizer = Summarizer(model, resolved_type)
+            try:
+                minutes, meta = summarizer.summarize(
+                    segments,
+                    names,
+                    progress=lambda fraction, message: report(
+                        0.7 + 0.24 * fraction, message
+                    ),
+                )
+                result.summary_status = "ready"
+            except Exception as exc:
+                warnings.append(f"本地总结未完成（{type(exc).__name__}），逐字稿已保留。")
+            finally:
+                summarizer.unload()
 
         created_at = datetime.now().replace(microsecond=0)
         transcript_fallback = "".join(segment.text for segment in segments)[:120]
         topic = derive_topic(
             minutes,
             resolved_type,
-            fallbacks=(source.stem, transcript_fallback),
+            fallbacks=(recording_title, source.stem, transcript_fallback),
         )
         one_line = derive_summary(minutes)
 
@@ -615,13 +636,17 @@ def _run_pipeline(
             if resolved_type == "course"
             else "请对关键结论、负责人和期限人工复核。"
         )
-        footer = (
-            "\n\n---\n\n"
-            f"> 本{kind_word}由本地模型自动生成（转写：FunASR SeACo-Paraformer-zh + cam++；"
-            f"摘要：{meta.model}，num_gpu={meta.num_gpu}）。"
-            f"{review_hint}\n"
-        )
-        _write(minutes_path, minutes.rstrip() + footer + "\n")
+        if result.summary_status == "ready":
+            minutes = (
+                minutes.rstrip() + "\n\n---\n\n"
+                f"> 本{kind_word}由本地模型自动生成（转写 {asr_engine}，摘要 {meta.model}）。"
+                f"{review_hint}\n"
+            )
+        else:
+            # Legacy servers and phones require a non-empty minutes.md.
+            one_line = "待总结 · 逐字稿已就绪" if result.summary_status == "pending" else "仅转写 · 逐字稿已就绪"
+            minutes = f"# {one_line}\n\n可查看逐字稿，或前往电脑工作台的资料库导入网页总结。"
+        _write(minutes_path, minutes.rstrip() + "\n")
 
         result.summary_model = meta.model
         result.summary_num_gpu = meta.num_gpu
@@ -656,6 +681,9 @@ def _run_pipeline(
                     "asr_device": device,
                     "asr_engine": asr_engine,
                     "summary_model": meta.model,
+                    "summary_status": result.summary_status,
+                    "summary_mode": summary_mode,
+                    "cloud_job_id": cloud_job_id,
                     "summary_num_gpu": meta.num_gpu,
                     "summary_chunks": meta.chunks,
                     "summary_elapsed_s": meta.elapsed_s,

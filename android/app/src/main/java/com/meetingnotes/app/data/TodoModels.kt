@@ -31,6 +31,13 @@ data class TodoItem(
     @SerialName("updated_at") val updatedAt: String = "",
     @SerialName("completed_at") val completedAt: String? = null,
     @SerialName("deleted_at") val deletedAt: String? = null,
+    @SerialName("source_client_msg_ids") val sourceClientMsgIds: List<String> = emptyList(),
+    val localSenderHash: String? = null,
+    val manuallyEdited: Boolean = false,
+    val originalPostedAt: String? = null,
+    val latestCorrection: String? = null,
+    val lastCorrectionAt: String? = null,
+    val reminderKey: String = id,
 )
 
 @Serializable
@@ -41,6 +48,7 @@ data class TodoNotificationResponse(
 
 @Serializable
 data class TodoPage(
+    @SerialName("supports_phone_actions") val supportsPhoneActions: Boolean = false,
     val items: List<TodoItem> = emptyList(),
     @SerialName("deleted_ids") val deletedIds: List<String> = emptyList(),
     @SerialName("server_time") val serverTime: String = "",
@@ -50,6 +58,8 @@ data class TodoPage(
 @Serializable
 data class TodoCreateRequest(
     @SerialName("client_todo_id") val clientTodoId: String? = null,
+    @SerialName("source_client_msg_id") val sourceClientMsgId: String? = null,
+    val status: String = "open",
     val title: String,
     val detail: String = "",
     val assignee: String = "me",
@@ -94,6 +104,7 @@ data class TodoPendingOp(
 
 @Serializable
 data class TodoStoreState(
+    val supportsPhoneActions: Boolean? = null,
     val version: Int = 1,
     @SerialName("last_sync_at") val lastSyncAt: String? = null,
     val items: List<TodoItem> = emptyList(),

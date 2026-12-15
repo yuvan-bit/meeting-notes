@@ -135,9 +135,11 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
                 }
                 Text(
                     "笔记详情",
+                    modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
+                if (detail != null) TextButton(onClick = { reloadKey++ }) { Text("刷新") }
             }
 
             when {
@@ -181,6 +183,7 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     TypeBadge(note.contentType)
+                                    if (note.summaryStatus != "ready") Text(if (note.summaryStatus == "pending") "  待总结" else "  仅转写", style = MaterialTheme.typography.labelSmall)
                                     Spacer(Modifier.size(8.dp))
                                     Text(
                                         formatIsoDate(note.createdAt),

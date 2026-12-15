@@ -39,9 +39,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.meetingnotes.app.MeetingApp
+import com.meetingnotes.app.course.SemesterScreen
 
 @Composable
-fun AppRoot() {
+fun AppRoot(taskLink: String?, consumeLink: () -> Unit) {
     val context = LocalContext.current
     val container = (context.applicationContext as MeetingApp).container
     var paired by remember { mutableStateOf(container.settings.isPaired) }
@@ -52,7 +53,7 @@ fun AppRoot() {
             onPaired = { paired = true },
         )
     } else {
-        MainScaffold(onUnpaired = { paired = false })
+        MainScaffold(taskLink, consumeLink, onUnpaired = { paired = false })
     }
 }
 
@@ -76,7 +77,7 @@ private val captureTabs = listOf(
 )
 
 @Composable
-private fun MainScaffold(onUnpaired: () -> Unit) {
+private fun MainScaffold(taskLink: String?, consumeLink: () -> Unit, onUnpaired: () -> Unit) {
     val context = LocalContext.current
     val container = (context.applicationContext as MeetingApp).container
     val captureMode = container.settings.deviceKind == "capture"
@@ -87,6 +88,14 @@ private fun MainScaffold(onUnpaired: () -> Unit) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val showBottomBar = tabs.any { it.route == currentRoute }
+    LaunchedEffect(taskLink) {
+        if (taskLink != null) {
+            navController.navigate("todos") { launchSingleTop = true }
+            val item = container.todoStore.items().firstOrNull { it.reminderKey == taskLink }
+            if (item != null) navController.navigate("todo/" + item.id)
+            consumeLink()
+        }
+    }
 
     LaunchedEffect(Unit) {
         container.updates.check()
@@ -206,7 +215,11 @@ private fun MainScaffold(onUnpaired: () -> Unit) {
                         onUnpaired = onUnpaired,
                         onOpenCapture = { navController.navigate("capture") },
                         onOpenDiagnostics = { navController.navigate("diagnostics") },
+                        onOpenSemester = { navController.navigate("semester") },
                     )
+                }
+                composable("semester") {
+                    SemesterScreen(onBack = { navController.popBackStack() })
                 }
                 composable("note/{jobId}") { entry ->
                     val jobId = entry.arguments?.getString("jobId").orEmpty()

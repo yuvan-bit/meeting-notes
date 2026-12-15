@@ -31,25 +31,28 @@ class CaptureUploadWorker(
         if (!settings.isPaired) return Result.success()
         // 采集开关只控制“是否继续接收新通知”；已缓冲的消息必须继续上传，
         // 否则用户关闭开关后旧消息会永久卡在本机。
-        val pending = container.captureBuffer.pending()
-        if (pending.isEmpty()) {
-            settings.lastChatUploadError = ""
-            return Result.success()
-        }
-
-        val groups = pending.groupBy {
-            ChatText.key(it.app + "\u0000" + it.title)
-        }
         return try {
             withContext(Dispatchers.IO) {
-                groups.values.forEach { group ->
-                    uploadGroup(group)
+                val groups = container.captureBuffer.readyForUpload().groupBy {
+                    Triple(it.app, ChatText.key(it.title), it.captureMethod)
                 }
+                if (groups.isEmpty()) return@withContext Result.success()
+                var rejected: ApiException? = null
+                groups.values.forEach { group ->
+                    try {
+                        uploadGroup(group)
+                    } catch (e: ApiException) {
+                        if (e.statusCode !in setOf(400, 413, 422)) throw e
+                        // One malformed source must not block unrelated conversations.
+                        rejected = e
+                    }
+                }
+                rejected?.let { throw it }
+                settings.lastChatUploadError = ""
+                settings.lastChatUploadAt = System.currentTimeMillis()
+                ChatHealthReporter.reportNow(applicationContext)
+                Result.success()
             }
-            settings.lastChatUploadError = ""
-            settings.lastChatUploadAt = System.currentTimeMillis()
-            ChatHealthReporter.reportNow(applicationContext)
-            Result.success()
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiException) {
@@ -87,7 +90,9 @@ class CaptureUploadWorker(
             }
             if (batch.isEmpty()) break
             val request = ChatBatchRequest(
-                clientBatchId = UUID.randomUUID().toString(),
+                clientBatchId = UUID.nameUUIDFromBytes(
+                    batch.joinToString("|") { it.clientMsgId }.toByteArray()
+                ).toString(),
                 provider = if (batch.all { it.captureMethod == "manual" }) {
                     "manual"
                 } else {

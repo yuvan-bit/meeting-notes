@@ -14,45 +14,47 @@ object TodoSync {
     private val mutex = Mutex()
 
     suspend fun sync(api: ApiClient, store: TodoStore): TodoSyncResult = mutex.withLock {
-        val pullError = pull(api, store)
-        if (pullError != null) return@withLock TodoSyncResult(false, pullError)
-        push(api, store)
+        val snapshot = try {
+            pull(api, store)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return@withLock TodoSyncResult(false, e.message ?: "同步待办失败")
+        }
+        store.applySync(snapshot, full = store.lastSyncAt() == null)
+        push(api, store, snapshot.supportsPhoneActions)
     }
 
-    private suspend fun pull(api: ApiClient, store: TodoStore): String? {
-        var since = store.lastSyncAt()
+    private suspend fun pull(api: ApiClient, store: TodoStore): TodoPage {
+        val since = store.lastSyncAt()
         var cursor: String? = null
-        var firstPage = true
+        // Apply the whole snapshot only once. A failed page must not advance lastSyncAt.
+        val items = mutableListOf<TodoItem>()
+        val deleted = mutableSetOf<String>()
+        var watermark: String? = null
+        var supported = true
         do {
-            val page = try {
-                api.listTodos(
-                    scope = "all",
-                    since = since,
-                    limit = 200,
-                    cursor = cursor,
-                )
-            } catch (e: ApiException) {
-                return e.message ?: "同步待办失败"
-            } catch (e: Exception) {
-                return e.message ?: "同步待办失败"
-            }
-            store.applySync(page, full = since == null && firstPage)
+            val page = api.listTodos(scope = "all", since = since, limit = 200, cursor = cursor)
+            supported = supported && page.supportsPhoneActions
+            if (watermark == null) watermark = page.serverTime
+            items.addAll(page.items)
+            deleted.addAll(page.deletedIds)
             cursor = page.nextCursor
-            firstPage = false
         } while (cursor != null)
-        return null
+        return TodoPage(supportsPhoneActions = supported, items = items.filterNot { it.id in deleted },
+            deletedIds = deleted.toList(), serverTime = watermark.orEmpty())
     }
 
-    private suspend fun push(api: ApiClient, store: TodoStore): TodoSyncResult {
+    private suspend fun push(api: ApiClient, store: TodoStore, supported: Boolean): TodoSyncResult {
         var conflicts = 0
         while (true) {
-            val op = store.pendingOps().firstOrNull() ?: break
+            val op = nextReadyOperation(store.pendingOps(), supported) ?: break
             try {
                 when (op.type) {
                     "create" -> {
                         val body = op.body ?: JsonObject(emptyMap())
                         val created = api.createTodo(body)
-                        store.replaceLocalId(op.todoId.orEmpty(), created)
+                        store.acknowledge(op, created)
                     }
 
                     "update" -> {
@@ -63,8 +65,7 @@ object TodoSync {
                         }
                         val body = op.body ?: JsonObject(emptyMap())
                         val updated = api.updateTodo(id, body)
-                        store.applyServerItem(updated)
-                        store.completePending(op)
+                        store.acknowledge(op, updated)
                     }
 
                     "complete" -> {
@@ -73,8 +74,7 @@ object TodoSync {
                             store.completePending(op)
                             continue
                         }
-                        store.applyServerItem(api.completeTodo(id))
-                        store.completePending(op)
+                        store.acknowledge(op, api.completeTodo(id))
                     }
 
                     "reopen" -> {
@@ -83,8 +83,7 @@ object TodoSync {
                             store.completePending(op)
                             continue
                         }
-                        store.applyServerItem(api.reopenTodo(id))
-                        store.completePending(op)
+                        store.acknowledge(op, api.reopenTodo(id))
                     }
 
                     "dismiss" -> {
@@ -93,8 +92,7 @@ object TodoSync {
                             store.completePending(op)
                             continue
                         }
-                        store.applyServerItem(api.dismissTodo(id))
-                        store.completePending(op)
+                        store.acknowledge(op, api.dismissTodo(id))
                     }
 
                     "delete" -> {
@@ -127,4 +125,12 @@ object TodoSync {
         }
         return TodoSyncResult(true)
     }
+}
+
+// Older servers ignore source IDs and would turn suggestions into open tasks.
+internal fun nextReadyOperation(queue: List<TodoPendingOp>, supported: Boolean): TodoPendingOp? {
+    if (supported) return queue.firstOrNull()
+    val blocked = queue.filter { it.body?.containsKey("source_client_msg_id") == true }
+        .mapNotNull { it.todoId }.toSet()
+    return queue.firstOrNull { it.todoId !in blocked }
 }

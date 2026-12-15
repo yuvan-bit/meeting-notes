@@ -77,34 +77,26 @@ def run_checks() -> str:
     else:
         lines.append(_line("ASR 引擎", True, f"FunASR（{config.ASR_ENGINE}）"))
 
-    ok, models, message = check_ollama()
-    if ok:
-        lines.append(
-            _line("Ollama", True, f"`{config.OLLAMA_URL}`，模型：{', '.join(models) or '无'}")
-        )
-        usable = usable_models()
-        for required in (config.DEFAULT_LLM, config.FAST_LLM):
-            found = required in models
-            if found and usable is not None and required not in usable:
-                lines.append(
-                    _line(
-                        f"摘要模型 {required}",
-                        False,
-                        "清单存在但无法加载（通常缺少 blob），请重新 `ollama pull`",
-                    )
-                )
-            else:
-                lines.append(
-                    _line(f"摘要模型 {required}", found, "已安装" if found else "未安装")
-                )
-    else:
-        lines.append(_line("Ollama", False, message))
-
+    _append_summary_checks(lines)
     usage = shutil.disk_usage(config.BASE_DIR)
     free_gb = usage.free / 1024**3
     lines.append(_line("磁盘", free_gb >= 10, f"剩余 {free_gb:.1f} GB"))
-
     lines.append("")
     lines.append(f"模型缓存目录：`{config.MODEL_DIR}`")
     lines.append(f"输出目录：`{config.OUTPUT_DIR}`")
     return "\n".join(lines)
+
+
+def _append_summary_checks(lines: list[str]) -> None:
+    if config.SUMMARY_MODE != "local":
+        lines.append("- [可选] **Ollama** 仅本地总结或电脑聊天分析需要")
+        return
+    ok, models, message = check_ollama()
+    if not ok:
+        lines.append(_line("Ollama", False, message))
+        return
+    lines.append(_line("Ollama", True, f"`{config.OLLAMA_URL}`，模型：{', '.join(models) or '无'}"))
+    required = config.DEFAULT_LLM
+    usable = usable_models()
+    found = required in models and (usable is None or required in usable)
+    lines.append(_line(f"摘要模型 {required}", found, "已安装" if found else "未安装或无法加载"))

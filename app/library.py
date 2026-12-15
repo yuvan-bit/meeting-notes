@@ -5,6 +5,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable
+from uuid import uuid4
 
 from . import config
 
@@ -349,7 +350,7 @@ def scan_entries() -> list[dict]:
 def rebuild_index() -> list[dict]:
     entries = scan_entries()
     LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
-    temp = INDEX_PATH.with_suffix(".json.tmp")
+    temp = INDEX_PATH.with_suffix(f".{uuid4().hex}.tmp")
     temp.write_text(
         json.dumps(
             {
@@ -403,8 +404,9 @@ def filter_entries(
 
 def entry_label(entry: dict) -> str:
     created = str(entry.get("created_at", "")).replace("T", " ")[:16]
+    label = {"pending": "[待总结] ", "transcript_only": "[仅转写] "}.get(entry.get("summary_status"), "")
     return (
-        f"{created}｜{entry.get('type_label', '')}｜"
+        f"{label}{created}｜{entry.get('type_label', '')}｜"
         f"{entry.get('topic', '未命名')}"
     )
 

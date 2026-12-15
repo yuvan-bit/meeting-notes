@@ -40,6 +40,12 @@ object ChatText {
         if (match != null) {
             val sender = match.groupValues[1].trim()
             val body = match.groupValues[2].trim()
+            // “下午 15:30” 和链接中的冒号并不是发件人分隔符。
+            if ((sender.lastOrNull()?.isDigit() == true && body.take(2).let {
+                    it.length == 2 && it.all(Char::isDigit)
+                }) || body.startsWith("//") || sender.startsWith("@") ||
+                sender in setOf("通知", "提醒", "截止", "时间", "地点", "更正", "改期", "取消", "作业", "回复", "引用")
+            ) return null to text
             if (sender.isNotBlank() && body.isNotBlank()) return sender to body
         }
         return null to text

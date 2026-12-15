@@ -36,6 +36,10 @@ if not OLLAMA_URL.startswith(("http://", "https://")):
     OLLAMA_URL = "http://" + OLLAMA_URL
 
 DEFAULT_LLM = os.environ.get("MEETING_LLM", "qwen3.5:9b")
+SUMMARY_MODE = os.environ.get("MEETING_SUMMARY_MODE", "web").strip().lower()
+if SUMMARY_MODE not in {"web", "transcript_only", "local"}:
+    SUMMARY_MODE = "web"
+ASR_HOTWORDS = os.environ.get("MEETING_ASR_HOTWORDS", "").strip()
 FAST_LLM = os.environ.get("MEETING_LLM_FAST", "qwen3.5:4b")
 
 ASR_MODEL = os.environ.get("MEETING_ASR_MODEL", "paraformer-zh")

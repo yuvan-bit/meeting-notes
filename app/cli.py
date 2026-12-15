@@ -25,10 +25,14 @@ def _progress_printer():
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="本地会议录音转写与纪要生成（Whisper/FunASR + Ollama）"
+        description="本地转写录音，支持网页总结、仅转写和可选的 Ollama 总结"
     )
     parser.add_argument("input", nargs="?", help="音频或视频文件路径")
-    parser.add_argument("--hotwords", default="", help="热词，用空格分隔，例如：产品名 人名")
+    parser.add_argument("--hotwords", default=config.ASR_HOTWORDS, help="热词，用空格分隔，例如：产品名 人名")
+    parser.add_argument(
+        "--summary-mode", choices=["web", "transcript_only", "local"],
+        help="web 归档后等待网页总结，transcript_only 只转写，local 用 Ollama",
+    )
     parser.add_argument(
         "--speakers",
         default="",
@@ -36,8 +40,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--model",
-        default=config.DEFAULT_LLM,
-        help=f"Ollama 摘要模型，默认 {config.DEFAULT_LLM}",
+        help=f"指定 Ollama 模型将选用本地总结，默认 {config.DEFAULT_LLM}",
     )
     parser.add_argument(
         "--asr-device",
@@ -78,7 +81,8 @@ def main() -> int:
             source,
             hotwords=args.hotwords,
             speaker_map_text=args.speakers,
-            model=args.model,
+            model=args.model or config.DEFAULT_LLM,
+            summary_mode=args.summary_mode or ("local" if args.model else config.SUMMARY_MODE),
             asr_device=args.asr_device,
             content_type=args.content_type,
             progress=_progress_printer(),
@@ -89,8 +93,8 @@ def main() -> int:
 
     print("\n完成。")
     print(f"类型：{result.content_type_label}；主题：{result.topic}")
-    print(f"耗时：{result.elapsed_s}s；转写设备：{result.asr_device}；"
-          f"摘要模型：{result.summary_model}（num_gpu={result.summary_num_gpu}）")
+    print(f"耗时：{result.elapsed_s}s，转写设备：{result.asr_device}")
+    print(f"摘要模型：{result.summary_model}" if result.summary_model else result.summary)
     for warning in result.warnings:
         print(f"提示：{warning}")
     print(f"资料库目录：{result.output_dir}")

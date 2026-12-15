@@ -1,0 +1,31 @@
+[Unit]
+Description=Meeting Notes local WeChat candidate inbox
+After=meeting-notes.service
+
+[Service]
+User=meeting
+Group=meeting-wechat
+SupplementaryGroups=meeting
+WorkingDirectory=/opt/meeting-notes
+EnvironmentFile=-/etc/meeting-notes.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/meeting-notes/.venv/bin/python -m server.wechat_relay
+RuntimeDirectory=meeting-wechat-inbox
+RuntimeDirectoryMode=0750
+UMask=0077
+PrivateNetwork=true
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectControlGroups=true
+ProtectKernelTunables=true
+ReadWritePaths=/var/lib/meeting-notes
+MemoryMax=100M
+LimitCORE=0
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

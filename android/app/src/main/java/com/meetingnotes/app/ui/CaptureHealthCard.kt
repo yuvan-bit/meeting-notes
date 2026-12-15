@@ -56,12 +56,12 @@ fun CaptureHealthCard() {
     }
 
     val self = entries.firstOrNull { it.deviceId == container.settings.deviceId }
-    val pc = entries.firstOrNull { it.role == "pc" }
     val capture = entries.firstOrNull {
         it.role == "phone" && it.kind == "capture" && it.deviceId != container.settings.deviceId
     }
     val notificationAccess = ChatHealthReporter.isNotificationAccessEnabled(context)
     val buffer by container.captureBuffer.state.collectAsState()
+    val connected by com.meetingnotes.app.capture.ChatNotificationListener.connected.collectAsState()
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -93,11 +93,15 @@ fun CaptureHealthCard() {
                 ok = notificationAccess,
                 text = if (notificationAccess) "通知使用权已开启" else "通知使用权未开启",
             )
+            if (notificationAccess) {
+                StatusRow(connected, if (connected) "系统通知监听已连接" else "监听尚未连接，期间可能漏收",
+                    warning = !connected)
+            }
             if (self?.health?.batteryOptimized == true) {
                 StatusRow(false, "系统可能限制后台运行", warning = true)
             }
             StatusRow(
-                ok = buffer.items.isNotEmpty(),
+                ok = buffer.items.isEmpty(),
                 text = if (buffer.items.isEmpty()) {
                     "本机暂无待上传消息"
                 } else {
@@ -107,20 +111,18 @@ fun CaptureHealthCard() {
             )
             if (buffer.hiddenContent > 0) {
                 Text(
-                    "隐藏详情通知：${buffer.hiddenContent} 次（未采集正文）",
+                    "隐藏详情通知：${buffer.hiddenContent} 次，可分享文字到「补录聊天」",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            StatusRow(
-                ok = pc?.online == true,
-                text = when {
-                    pc == null -> "电脑尚未上报状态"
-                    pc.online -> "电脑在线" + (pc.health.model?.let { " · $it" } ?: "")
-                    else -> "电脑离线"
-                },
-                warning = pc?.online != true,
-            )
+            if (container.settings.deviceKind != "capture") {
+                val waiting = buffer.localPending.size
+                StatusRow(waiting == 0, if (waiting == 0) "本机已检查 "+buffer.localChecked+" 条，暂无待识别消息"
+                    else "本机还有 "+waiting+" 条待识别，可在采集诊断中重试", warning = waiting > 0)
+                Text("手机本地识别和提醒无需电脑在线。联网后同步到配对服务器。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (capture != null) {
                 val minutes = (capture.ageSeconds ?: 0) / 60
                 StatusRow(

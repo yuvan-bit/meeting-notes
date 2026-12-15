@@ -25,6 +25,7 @@ data class RawNotification(
     val subText: String?,
     val isGroupSummary: Boolean,
     val messages: List<RawMessage>,
+    val history: List<RawMessage> = emptyList(),
 )
 
 data class ParseResult(
@@ -38,6 +39,7 @@ object NotificationParser {
     const val WECHAT_PACKAGE = "com.tencent.mm"
     const val WECOM_PACKAGE = "com.tencent.wework"
     const val MAX_TEXT_CHARS = 4000
+    private val unreadCount = Regex("""^\[\d+\s*条(?:新)?消息\]\s*|\s*\(\d+\s*条(?:新)?消息\)$""")
 
     fun appForPackage(packageName: String, extraPackages: List<String>): String? =
         when (packageName) {
@@ -54,7 +56,11 @@ object NotificationParser {
         sources: List<ChatSourceItem>,
         extraPackages: List<String> = emptyList(),
         nowMs: Long = System.currentTimeMillis(),
+        enabledSinceMs: Long = 0,
     ): ParseResult {
+        if (raw.postTime < enabledSinceMs) {
+            return ParseResult(emptyList(), false, "before_capture_enabled")
+        }
         val app = appForPackage(raw.packageName, extraPackages)
             ?: return ParseResult(emptyList(), false, "package_ignored")
         val conversation = ChatText.normalize(
@@ -64,66 +70,83 @@ object NotificationParser {
         if (conversation.isBlank()) {
             return ParseResult(emptyList(), false, "empty_title")
         }
-        val source = sources.firstOrNull { item ->
-            item.enabled && item.app == app &&
-                (ChatText.key(item.title) == ChatText.key(conversation) ||
-                    item.aliases.any { ChatText.key(it) == ChatText.key(conversation) })
-        } ?: return ParseResult(emptyList(), false, "source_not_whitelisted")
+        fun matching(title: String): List<ChatSourceItem> {
+            val key = ChatText.key(title)
+            return sources.filter { item ->
+                item.provider == "android_notifications" && item.app == app && (ChatText.key(item.title) == key || item.aliases.any { ChatText.key(it) == key })
+            }
+        }
+        // Exact entries, including disabled ones, take precedence over a decorated title.
+        val source = matching(conversation).ifEmpty {
+            val plain = unreadCount.replace(conversation, "")
+            if (plain.isBlank() || plain == conversation) emptyList() else matching(plain)
+        }.singleOrNull()?.takeIf { it.enabled }
+            ?: return ParseResult(emptyList(), false, "source_not_whitelisted")
 
-        if (raw.isGroupSummary && raw.messages.isEmpty()) {
+        if (raw.isGroupSummary && raw.messages.isEmpty() && raw.textLines.isEmpty() &&
+            raw.bigText.isNullOrBlank()
+        ) {
             return ParseResult(emptyList(), false, "group_summary")
         }
 
-        val candidates = mutableListOf<Triple<String?, String, Long?>>()
-        var highFidelity = false
-        if (raw.messages.isNotEmpty()) {
-            highFidelity = true
-            raw.messages.forEach { message ->
-                val text = ChatText.normalize(message.text)
-                if (text.isNotBlank()) {
-                    candidates += Triple(message.sender, text, message.timestampMs)
-                }
-            }
-        } else {
+        val structured = raw.messages.filter { it.text.isNotBlank() }
+        val current = structured.ifEmpty {
             val lines = when {
-                raw.textLines.isNotEmpty() -> raw.textLines
+                raw.textLines.any { it.isNotBlank() } -> raw.textLines
                 !raw.bigText.isNullOrBlank() -> raw.bigText.lineSequence().toList()
                 else -> listOf(raw.text.orEmpty())
             }
-            if (lines.size > 1 || !raw.bigText.isNullOrBlank()) highFidelity = true
-            lines.forEach { line ->
-                val normalized = ChatText.normalize(line)
-                if (normalized.isBlank()) return@forEach
-                val (sender, body) = ChatText.stripSender(normalized)
-                candidates += Triple(sender, body, null)
-            }
+            lines.filter { it.isNotBlank() }.map { line ->
+                val (sender, body) = ChatText.stripSender(line)
+                RawMessage(sender, body, null)
+            }.distinct()
         }
 
+        // Only accept timestamped context attached to this same conversation. A missing
+        // sender may be our own reply. Never turn hidden previews into a history scan.
+        val history = if (structured.any { !ChatText.isHiddenDetail(it.text) } && !raw.isGroupSummary) {
+            val newest = minOf(nowMs, raw.postTime, structured.mapNotNull { it.timestampMs }.filter { it > 0 }.minOrNull() ?: nowMs)
+            raw.history.filter { old ->
+                val stamp = old.timestampMs ?: return@filter false
+                stamp > 0 && stamp in enabledSinceMs..newest &&
+                    !old.sender.isNullOrBlank() && !ChatText.isHiddenDetail(old.text) && old !in structured
+            }.sortedBy { it.timestampMs }
+        } else emptyList()
+        val candidates = history + current
+        val highFidelity = structured.isNotEmpty() || current.size > 1 || !raw.bigText.isNullOrBlank()
         var hidden = false
-        val seen = mutableSetOf<String>()
+        val occurrences = mutableMapOf<String, Int>()
         val messages = mutableListOf<CapturedMessage>()
-        for ((sender, text, timestamp) in candidates) {
+        for (candidate in candidates) {
+            val timestamp = candidate.timestampMs?.takeIf { it > 0 }
+            if (timestamp != null && timestamp < enabledSinceMs) continue
+            val sender = candidate.sender?.trim()?.takeIf { it.isNotEmpty() }
+            val text = ChatText.normalize(candidate.text)
             if (ChatText.isHiddenDetail(text)) {
                 hidden = true
                 continue
             }
             val hash = ChatText.hash(text)
-            if (!seen.add(hash)) continue
             val truncated = text.length > MAX_TEXT_CHARS
-            val body = if (truncated) text.take(MAX_TEXT_CHARS) else text
-            val candidateTs = timestamp?.takeIf { it > 0 }
-                ?: raw.whenTime.takeIf { it > 0 }
+            val body = if (truncated) text.take(MAX_TEXT_CHARS).trimEnd { it.isHighSurrogate() } else text
+            val candidateTs = timestamp
                 ?: raw.postTime.takeIf { it > 0 }
+                ?: raw.whenTime.takeIf { it > 0 }
             val timestampMs = candidateTs ?: nowMs
+            val fingerprint = listOf(raw.packageName, raw.key, source.title, timestampMs, sender, text)
+                .joinToString("\u0000")
+            val ordinal = occurrences.getOrDefault(fingerprint, 0)
+            occurrences[fingerprint] = ordinal + 1
+            val id = UUID.nameUUIDFromBytes("$ordinal\u0000$fingerprint".toByteArray()).toString()
             val postedSource = if (candidateTs == null) "approx" else "notification"
             var fidelity = if (highFidelity) "high" else "medium"
             if (truncated || sender.isNullOrBlank()) fidelity = "low"
             messages += CapturedMessage(
-                clientMsgId = UUID.randomUUID().toString(),
+                clientMsgId = id,
                 app = app,
                 title = source.title,
                 aliases = source.aliases,
-                sender = sender?.takeIf { it.isNotBlank() },
+                sender = sender?.take(200),
                 text = body,
                 postedAt = Instant.ofEpochMilli(timestampMs).toString(),
                 postedAtSource = postedSource,
@@ -140,7 +163,7 @@ object NotificationParser {
         }
         return ParseResult(
             messages,
-            false,
+            hidden,
             if (messages.isEmpty()) "no_text" else null,
         )
     }

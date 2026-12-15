@@ -10,6 +10,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from ..config import Settings
@@ -35,6 +36,8 @@ def _serialize_note(row: sqlite3.Row, settings: Settings) -> dict:
         files = []
     return {
         "job_id": row["job_id"],
+        "summary_status": row["summary_status"],
+        "updated_at": row["updated_at"],
         "note_id": row["id"],
         "recording_id": row["recording_id"],
         "title": row["title"],
@@ -150,6 +153,79 @@ def note_detail(
     detail["meta"] = meta
     detail["files"] = file_items
     return detail
+
+
+class SummaryUpdate(BaseModel):
+    topic: str = Field(min_length=1, max_length=200)
+    summary: str = Field(max_length=500)
+    provider: str = Field(max_length=80)
+    minutes: str = Field(min_length=1, max_length=300_010)
+    transcript_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    parents: list[str] = Field(min_length=1, max_length=100)
+
+
+@router.post("/notes/{job_id}/summary")
+def sync_imported_summary(
+    job_id: str,
+    payload: SummaryUpdate,
+    device: dict = Depends(require_pc),
+    db: sqlite3.Connection = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+):
+    """Only replace minutes for a known transcript and an unmodified base revision."""
+    if not payload.minutes.strip() or len(payload.minutes.encode()) > settings.max_result_file_bytes:
+        raise HTTPException(status_code=400, detail="总结为空或过长")
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT * FROM notes WHERE job_id=?", (job_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="逐字稿尚未同步或服务器需要升级")
+        folder = settings.notes_dir / row["dir_rel"]
+        source, current = folder / "transcript.txt", folder / "minutes.md"
+        if not source.is_file() or hashlib.sha256(source.read_bytes()).hexdigest() != payload.transcript_sha256:
+            raise HTTPException(status_code=409, detail="云端逐字稿已变更，未覆盖")
+        old = current.read_bytes()
+        new = payload.minutes.encode("utf-8")
+        response = {"note_id": row["id"], "job_id": job_id, "summary_status": "ready"}
+        if old == new and row["summary_status"] == "ready":
+            return {**response, "duplicate": True}
+        if hashlib.sha256(old).hexdigest() not in payload.parents:
+            raise HTTPException(status_code=409, detail="云端总结已变更，未覆盖")
+        meta_path = folder / "meta.json"
+        old_meta = meta_path.read_bytes() if meta_path.is_file() else None
+        files = json_loads(row["files_json"], [])
+        now = iso()
+        if old_meta:
+            meta = json.loads(old_meta)
+            meta.update(summary_status="ready", summary_mode="web", summary_model=payload.provider,
+                        summary_num_gpu=None, summary_chunks=1, summary_elapsed_s=None,
+                        summary_imported_at=now, topic=payload.topic, summary=payload.summary)
+            new_meta = json.dumps(meta, ensure_ascii=False, indent=2).encode("utf-8")
+        for item in files:
+            if item["name"] == "minutes.md":
+                item["size_bytes"] = len(new)
+            if old_meta and item["name"] == "meta.json":
+                item["size_bytes"] = len(new_meta)
+        db.execute(
+            "UPDATE notes SET summary_status='ready', topic=?, summary=?, files_json=?, updated_at=? WHERE id=?",
+            (payload.topic, payload.summary, json.dumps(files), now, row["id"]),
+        )
+        changes = [(current, old, new)]
+        if old_meta:
+            changes.append((meta_path, old_meta, new_meta))
+        changed = []
+        try:
+            for path, before, after in changes:
+                temp = path.with_suffix(".summary.tmp")
+                temp.write_bytes(after)
+                temp.replace(path)
+                changed.append((path, before))
+            db.commit()
+        except Exception:
+            for path, before in changed:
+                path.write_bytes(before)
+            raise
+    return {**response, "duplicate": False}
 
 
 @router.patch("/notes/{job_id}")
@@ -273,6 +349,9 @@ async def import_local_note(
         title = "本地导入纪要"
     topic = " ".join(str(form.get("topic") or "").split())[:200] or title
     summary = str(form.get("summary") or "").strip()[:500]
+    summary_status = str(form.get("summary_status") or "ready")
+    if summary_status not in ("pending", "transcript_only", "ready"):
+        raise HTTPException(status_code=400, detail="未知的总结状态")
     content_type = str(form.get("content_type") or "meeting")
     if content_type not in {"meeting", "course"}:
         content_type = "meeting"
@@ -318,6 +397,8 @@ async def import_local_note(
             if size == 0:
                 raise HTTPException(status_code=400, detail=f"{name} 为空")
 
+        if summary_status != "ready" and not (temp_dir / "transcript.txt").is_file():
+            raise HTTPException(status_code=400, detail="缺少逐字稿")
         if not (temp_dir / "minutes.md").is_file():
             raise HTTPException(status_code=400, detail="缺少 minutes.md")
 
@@ -371,8 +452,9 @@ async def import_local_note(
             )
             db.execute(
                 "INSERT INTO notes(id, job_id, content_type, topic, summary, dir_rel, files_json, "
-                "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "created_at, updated_at, summary_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(job_id) DO UPDATE SET content_type=excluded.content_type, "
+                "summary_status=excluded.summary_status, "
                 "topic=excluded.topic, summary=excluded.summary, dir_rel=excluded.dir_rel, "
                 "files_json=excluded.files_json, updated_at=excluded.updated_at",
                 (
@@ -385,6 +467,7 @@ async def import_local_note(
                     json.dumps(files, ensure_ascii=False),
                     iso(created),
                     iso(now),
+                    summary_status,
                 ),
             )
             if not duplicate:

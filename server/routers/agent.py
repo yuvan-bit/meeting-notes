@@ -297,9 +297,6 @@ async def upload_result(
                 raise HTTPException(status_code=400, detail=f"{name} 为空")
 
         minutes_path = temp_dir / "minutes.md"
-        if not minutes_path.is_file():
-            raise HTTPException(status_code=400, detail="缺少 minutes.md")
-
         meta = {}
         meta_path = temp_dir / "meta.json"
         if meta_path.is_file():
@@ -310,6 +307,16 @@ async def upload_result(
             if not isinstance(meta, dict):
                 raise HTTPException(status_code=400, detail="meta.json 必须是对象")
 
+        summary_status = meta.get("summary_status", "ready")
+        if summary_status not in ("pending", "transcript_only", "ready"):
+            raise HTTPException(status_code=400, detail="未知的总结状态")
+        if summary_status != "ready" and not (temp_dir / "transcript.txt").is_file():
+            raise HTTPException(status_code=400, detail="缺少逐字稿")
+        if not minutes_path.is_file():
+            if summary_status == "ready":
+                raise HTTPException(status_code=400, detail="缺少 minutes.md")
+            label = "待总结" if summary_status == "pending" else "仅转写"
+            minutes_path.write_text(f"# {label} · 逐字稿已就绪", encoding="utf-8")
         minutes = minutes_path.read_text(encoding="utf-8")
         content_type = meta.get("content_type") or meta.get("type") or recording["content_type"]
         if content_type not in {"meeting", "course"}:
@@ -345,8 +352,9 @@ async def upload_result(
             )
             db.execute(
                 "INSERT INTO notes(id, job_id, content_type, topic, summary, dir_rel, "
-                "files_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "files_json, created_at, updated_at, summary_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(job_id) DO UPDATE SET content_type=excluded.content_type, "
+                "summary_status=excluded.summary_status, "
                 "topic=excluded.topic, summary=excluded.summary, dir_rel=excluded.dir_rel, "
                 "files_json=excluded.files_json, updated_at=excluded.updated_at",
                 (
@@ -359,6 +367,7 @@ async def upload_result(
                     json.dumps(files, ensure_ascii=False),
                     iso(now),
                     iso(now),
+                    summary_status,
                 ),
             )
             db.execute(

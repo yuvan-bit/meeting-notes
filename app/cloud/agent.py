@@ -211,14 +211,16 @@ class CloudAgent:
         if folder is None:
             logger.info("本地没有待转写音频")
             return "empty"
-        was_running = ollama_running()
-        if not ensure_ollama():
-            logger.warning("Ollama 未运行，暂不转写")
-            return "idle"
+        local = self.settings.summary_mode == "local"
+        started_here = False
+        if local and not ollama_running():
+            started_here = ensure_ollama()
+            if not started_here:
+                logger.warning("Ollama 未运行，仍将归档逐字稿")
         try:
             self.process_local_job(folder)
         finally:
-            if not was_running:
+            if started_here:
                 stop_ollama()
         return "processed"
 
@@ -436,6 +438,10 @@ class CloudAgent:
             options = {
                 "content_type": str(recording.get("content_type") or "auto"),
                 "model": self.settings.model,
+                "summary_mode": self.settings.summary_mode,
+                "hotwords": self.settings.hotwords,
+                "cloud_job_id": job_id,
+                "recording_title": str(recording.get("title") or ""),
                 "asr_device": self.settings.asr_device,
                 "lock_wait": False,
                 "yield_check": lambda: yield_requested(self.yield_path),

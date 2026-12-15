@@ -35,13 +35,13 @@ class TodoPushSelectorTest {
     }
 
     @Test
-    fun `suggested for me is selected`() {
+    fun `suggestions and phone acknowledgements stay silent`() {
         val items = TodoPushSelector.newChatTodos(
             emptySet(),
-            listOf(todo("suggested", status = "suggested")),
+            listOf(todo("suggested", status = "suggested"), todo("remote").copy(reminderKey = "local_a")),
             now,
         )
-        assertEquals(listOf("suggested"), items.map { it.id })
+        assertEquals(emptyList<String>(), items.map { it.id })
     }
 
     @Test

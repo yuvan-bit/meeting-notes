@@ -1,64 +1,103 @@
 package com.meetingnotes.app.capture
 
+import android.content.ComponentName
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.meetingnotes.app.MeetingApp
+import com.meetingnotes.app.data.chat.CaptureBuffer
+import com.meetingnotes.app.data.chat.ChatText
+import com.meetingnotes.app.data.chat.NotificationWindow
 import com.meetingnotes.app.sync.ChatMaintenanceScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class ChatNotificationListener : NotificationListenerService() {
-
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        connected.value = true
+        retry?.cancel()
         val app = applicationContext as? MeetingApp ?: return
-        CaptureUploadScheduler.enqueue(this)
-        ChatHealthReporter.reportThrottled(this)
-        ChatMaintenanceScheduler.schedule(this)
-        scope.launch {
-            runCatching {
-                app.container.chatSources.sync(app.container.api)
-            }
-        }
+        val container = app.container
+        captureScope.launch { LocalCheckWorker.checkNow(app) }
+        ChatHealthReporter.reportThrottled(app)
+        ChatMaintenanceScheduler.schedule(app)
+        if (!container.settings.chatCaptureEnabled || !container.settings.isPaired) return
+        // Only replay currently visible notifications inside the user's opt-in period.
+        runCatching { activeNotifications }.onFailure { container.captureBuffer.markFailure() }
+            .getOrNull().orEmpty().sortedBy { it.postTime }.forEach { onNotificationPosted(it) }
+        scope.launch { runCatching { container.chatSources.sync(container.api) } }
     }
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
-        ChatHealthReporter.reportThrottled(this)
+        connected.value = false
+        val app = applicationContext as? MeetingApp ?: return
+        ChatHealthReporter.reportThrottled(app)
+        retry?.cancel()
+        retry = scope.launch {
+            for (wait in listOf(1_000L, 5_000L, 30_000L)) {
+                delay(wait)
+                if (!app.container.settings.chatCaptureEnabled || !app.container.settings.isPaired ||
+                    !ChatHealthReporter.isNotificationAccessEnabled(app)) break
+                runCatching { requestRebind(ComponentName(app, ChatNotificationListener::class.java)) }
+                    .onFailure { app.container.captureBuffer.markFailure() }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        connected.value = false
+        super.onDestroy()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val notification = sbn ?: return
         val app = applicationContext as? MeetingApp ?: return
         val container = app.container
-        if (!container.settings.chatCaptureEnabled || !container.settings.isPaired) return
-        if (NotificationParser.appForPackage(
-                notification.packageName,
-                container.settings.extraPackages,
-            ) == null
-        ) {
-            return
+        val settings = container.settings
+        if (!settings.chatCaptureEnabled || !settings.isPaired) return
+        val extras = settings.extraPackages
+        if (NotificationParser.appForPackage(notification.packageName, extras) == null) return
+        val since = settings.chatCaptureEnabledSinceMs
+        val received = System.currentTimeMillis()
+        val buffer = container.captureBuffer
+        captureScope.launch {
+            if (!settings.chatCaptureEnabled || settings.chatCaptureEnabledSinceMs != since || !settings.isPaired) return@launch
+            val raw = runCatching { NotificationParserAndroid.fromStatusBar(notification) }
+                .getOrElse { buffer.markFailure(); return@launch }
+            val result = runCatching {
+                NotificationParser.parse(
+                    raw,
+                    container.chatSources.snapshot(), extras, received,
+                    maxOf(since, received - CaptureBuffer.TTL_MS),
+                )
+            }.getOrElse { buffer.markFailure(); return@launch }
+            if (result.messages.isEmpty()) {
+                buffer.markIgnored(result.ignored)
+                return@launch
+            }
+            if (result.hiddenDetail) buffer.markIgnored("hidden_detail")
+            val window = if (raw.messages.isEmpty() && raw.postTime > 0) {
+                NotificationWindow(ChatText.hash(raw.key + "\u0000" + result.messages.first().title), raw.postTime)
+            } else null
+            val fresh = runCatching { buffer.accept(result.messages, window, settings.deviceKind != "capture") }
+                .getOrElse { return@launch }
+            if (fresh.isEmpty()) return@launch
+            LocalCheckWorker.checkNow(app)
+            ChatHealthReporter.reportThrottled(app)
         }
-        val raw = NotificationParserAndroid.fromStatusBar(notification)
-        val result = NotificationParser.parse(
-            raw,
-            container.chatSources.snapshot(),
-            container.settings.extraPackages,
-        )
-        if (result.hiddenDetail) {
-            container.captureBuffer.markHidden()
-            ChatHealthReporter.reportThrottled(this)
-            return
-        }
-        if (result.messages.isEmpty()) return
-        val added = container.captureBuffer.add(result.messages)
-        if (added > 0) {
-            CaptureUploadScheduler.enqueue(this)
-            ChatHealthReporter.reportThrottled(this)
-        }
+    }
+
+    companion object {
+        val connected = kotlinx.coroutines.flow.MutableStateFlow(false)
+        private var retry: Job? = null
+        // Keep notification updates in arrival order even when the listener reconnects.
+        private val captureScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     }
 }

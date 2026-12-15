@@ -4,8 +4,7 @@ import hashlib
 import json
 import sqlite3
 import unicodedata
-from datetime import datetime, timedelta
-from difflib import SequenceMatcher
+from datetime import datetime
 
 from .config import Settings
 from .utils import iso, new_id, parse_iso, utcnow
@@ -42,16 +41,6 @@ def optional_time(value: str | None) -> str | None:
     if value is None or not str(value).strip():
         return None
     return iso(parse_iso(str(value)))
-
-
-def similarity(left: str, right: str) -> float:
-    left_key = normalized_key(left)
-    right_key = normalized_key(right)
-    if not left_key or not right_key:
-        return 0.0
-    if left_key == right_key:
-        return 1.0
-    return SequenceMatcher(None, left_key, right_key).ratio()
 
 
 def serialize_source(row: sqlite3.Row) -> dict:
@@ -129,60 +118,42 @@ def upsert_source(
 def find_duplicate_message(
     db: sqlite3.Connection,
     *,
+    device_id: str,
     source_id: str,
+    client_msg_id: str | None,
     text: str,
-    captured_at: str,
+    sender: str | None,
+    posted_at: str,
 ) -> sqlite3.Row | None:
-    digest = text_hash(text)
-    exact = db.execute(
-        "SELECT * FROM chat_messages WHERE source_id=? AND content_hash=? "
-        "ORDER BY captured_at DESC LIMIT 1",
-        (source_id, digest),
+    # A legacy sender without event IDs must match the posting instant too.
+    if client_msg_id:
+        return db.execute(
+            "SELECT * FROM chat_messages WHERE device_id=? AND source_id=? "
+            "AND client_msg_id=? AND text=? AND sender IS ? LIMIT 1",
+            (device_id, source_id, client_msg_id, text, sender),
+        ).fetchone()
+    return db.execute(
+        "SELECT * FROM chat_messages WHERE device_id=? AND source_id=? "
+        "AND (client_msg_id IS NULL OR client_msg_id='') AND posted_at=? "
+        "AND sender IS ? AND text=? LIMIT 1",
+        (device_id, source_id, posted_at, sender, text),
     ).fetchone()
-    if exact is not None:
-        return exact
-
-    anchor = parse_iso(captured_at)
-    lower = iso(anchor - timedelta(minutes=5))
-    upper = iso(anchor + timedelta(minutes=5))
-    rows = db.execute(
-        "SELECT * FROM chat_messages WHERE source_id=? AND captured_at BETWEEN ? AND ? "
-        "ORDER BY captured_at DESC LIMIT 200",
-        (source_id, lower, upper),
-    ).fetchall()
-    for row in rows:
-        if similarity(text, row["text"]) >= 0.9:
-            return row
-    return None
 
 
 def merge_duplicate_message(
     db: sqlite3.Connection,
     row: sqlite3.Row,
     *,
-    text: str,
-    sender: str | None,
     fidelity: str,
     possibly_truncated: bool,
 ) -> None:
     old_rank = FIDELITY_RANK.get(row["fidelity"], 0)
     new_rank = FIDELITY_RANK.get(fidelity, 0)
-    use_new_text = new_rank > old_rank or (
-        new_rank == old_rank and len(text) > len(row["text"])
-    )
-    now = iso()
     db.execute(
-        "UPDATE chat_messages SET text=?, sender=COALESCE(?, sender), "
-        "fidelity=?, possibly_truncated=?, created_at=? WHERE id=?",
+        "UPDATE chat_messages SET fidelity=?, possibly_truncated=? WHERE id=?",
         (
-            text if use_new_text else row["text"],
-            sender,
             fidelity if new_rank > old_rank else row["fidelity"],
-            min(
-                int(bool(possibly_truncated)),
-                int(bool(row["possibly_truncated"])),
-            ),
-            now,
+            int(possibly_truncated and bool(row["possibly_truncated"])),
             row["id"],
         ),
     )
@@ -200,12 +171,32 @@ def serialize_message(row: sqlite3.Row) -> dict:
     }
 
 
+def manually_edited(db: sqlite3.Connection, todo_id: str) -> bool:
+    return db.execute(
+        "SELECT 1 FROM todo_events WHERE todo_id=? AND batch_id IS NULL "
+        "AND type NOT IN ('create','auto_schedule','phone_confirm') LIMIT 1",
+        (todo_id,),
+    ).fetchone() is not None
+
+
+def newer_task_message(db: sqlite3.Connection, todo_id: str, posted_at: str) -> bool:
+    return db.execute(
+        "SELECT 1 FROM todo_message_refs r JOIN chat_messages m "
+        "ON m.device_id=r.device_id AND m.client_msg_id=r.client_msg_id "
+        "WHERE r.todo_id=? AND julianday(m.posted_at)>julianday(?) LIMIT 1",
+        (todo_id, posted_at),
+    ).fetchone() is not None
+
+
 def serialize_todo(row: sqlite3.Row) -> dict:
     keys = set(row.keys())
     return {
         "id": row["id"],
         "source_id": row["source_id"],
         "source_title": row["source_title"] if "source_title" in keys else None,
+        "source_client_msg_ids": (
+            json.loads(row["client_msg_ids"]) if "client_msg_ids" in keys else []
+        ),
         "app": row["source_app"] if "source_app" in keys else None,
         "title": row["title"],
         "detail": row["detail"],
@@ -286,25 +277,20 @@ def apply_todo_create(
     if not title:
         return None, "待办标题为空，已跳过"
     key = todo_dedupe_key(source_id, title)
+    # Similar titles can represent separate deadlines or different tasks.
     existing = db.execute(
-        "SELECT id, title FROM todos WHERE source_id IS ? AND status IN ('suggested','open') "
-        "AND deleted_at IS NULL AND (dedupe_key=? OR title=?) LIMIT 1",
-        (source_id, key, title),
+        "SELECT id FROM todos WHERE batch_id=? AND source_id IS ? AND dedupe_key=? "
+        "AND due_at IS ? AND due_date IS ? AND due_text=? AND evidence=? LIMIT 1",
+        (batch_id, source_id, key, action.due_at, action.due_date, action.due_text,
+         action.evidence),
     ).fetchone()
     if existing is not None:
-        return None, f"与现有待办重复，已跳过：{title[:40]}"
-    candidates = db.execute(
-        "SELECT id, title FROM todos WHERE source_id IS ? AND status IN ('suggested','open') "
-        "AND deleted_at IS NULL ORDER BY updated_at DESC LIMIT 50",
-        (source_id,),
-    ).fetchall()
-    for candidate in candidates:
-        if similarity(title, candidate["title"]) >= 0.85:
-            return None, f"与现有待办相似，已跳过：{candidate['title'][:40]}"
+        return None, "同批次重复待办，已跳过"
 
     client_id = (action.client_todo_id or "").strip()
     if client_id:
-        todo_id = "todo_" + hashlib.sha256(f"{device_id}:{client_id}".encode()).hexdigest()[:24]
+        seed = f"{device_id}:{batch_id}:{client_id}:{key}:{action.due_at}:{action.due_date}"
+        todo_id = "todo_" + hashlib.sha256(seed.encode()).hexdigest()[:24]
         duplicate = db.execute("SELECT id FROM todos WHERE id=?", (todo_id,)).fetchone()
         if duplicate is not None:
             return None, "重复的 client_todo_id，已跳过"
@@ -312,7 +298,10 @@ def apply_todo_create(
         todo_id = new_id("todo")
 
     status = "open"
-    if (not action.for_me) or action.owner_confidence < 0.6 or action.confidence < 0.6:
+    if (
+        not action.for_me or action.assignee != "me" or action.owner_confidence < 0.6
+        or action.confidence < 0.6 or not action.evidence.strip()
+    ):
         status = "suggested"
     detail, _ = truncate_text(action.detail or "", settings.todo_detail_max_chars)
     evidence, _ = truncate_text(action.evidence or "", settings.todo_evidence_max_chars)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import gc
 import re
 import subprocess
+import wave
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable
@@ -12,6 +13,17 @@ from . import config
 
 class TranscriptionError(RuntimeError):
     pass
+
+
+def silent_pcm16(path: Path) -> bool:
+    """Only skip complete signed 16-bit digital silence. Retain quiet speech."""
+    with wave.open(str(path), "rb") as stream:
+        if stream.getsampwidth() != 2:
+            return False
+        while data := stream.readframes(65536):
+            if data.count(0) != len(data):
+                return False
+        return True
 
 
 @dataclass
@@ -126,21 +138,26 @@ class Transcriber:
         self.device = choose_device(self.requested_device)
         if progress:
             progress(f"加载 FunASR 模型（{self.device}）…")
+        retry_cpu = False
         try:
             self.model = self._build(self.device)
         except Exception as exc:
             if self.device != "cpu":
-                free_vram()
-                self.device = "cpu"
-                if progress:
-                    progress("GPU 装载失败，改用 CPU 加载模型…")
-                self.model = self._build("cpu")
+                retry_cpu = True
             else:
                 raise TranscriptionError(f"FunASR 模型加载失败：{exc}") from exc
+        if retry_cpu:
+            free_vram()
+            self.device = "cpu"
+            if progress:
+                progress("GPU 装载失败，改用 CPU 加载模型…")
+            self.model = self._build("cpu")
         return self.device
 
     def _generate(self, wav_path: Path, hotwords: str):
-        kwargs: dict = {"input": str(wav_path), "batch_size_s": 300}
+        # Bound the total padded VAD duration per GPU batch on 8 GB devices.
+        # This does not truncate the recording or split speaker identities.
+        kwargs: dict = {"input": str(wav_path), "batch_size_s": 45}
         if hotwords.strip():
             kwargs["hotword"] = hotwords.strip()
         try:
@@ -161,20 +178,25 @@ class Transcriber:
             self.load(progress)
         if progress:
             progress(f"转写与说话人分离中（{self.device}）…")
+        retry_cpu = False
         try:
             result = self._generate(wav_path, hotwords)
         except Exception as exc:
             message = str(exc).lower()
             oom = "out of memory" in message or "cuda error" in message
             if self.device != "cpu" and oom:
-                self.release()
-                self.device = "cpu"
-                if progress:
-                    progress("显存不足，改为 CPU 重试…")
-                self.model = self._build("cpu")
-                result = self._generate(wav_path, hotwords)
+                retry_cpu = True
             else:
                 raise TranscriptionError(f"转写失败：{exc}") from exc
+
+        if retry_cpu:
+            # Leave the exception handler first. The traceback retains model tensors.
+            self.release()
+            self.device = "cpu"
+            if progress:
+                progress("显存不足，改为 CPU 重试…")
+            self.model = self._build("cpu")
+            result = self._generate(wav_path, hotwords)
 
         if not result:
             raise TranscriptionError("ASR 未返回任何结果。")

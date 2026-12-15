@@ -610,7 +610,7 @@ def _tray_main(auto_open: bool = True) -> int:
         image = Image.new("RGBA", (64, 64), (56, 189, 248, 255))
 
     menu = pystray.Menu(
-        pystray.MenuItem("打开工作台", open_workbench, default=True),
+        pystray.MenuItem("打开工作台（转写与网页总结）", open_workbench, default=True),
         pystray.MenuItem("打开资料库文件夹", menu_folder(config.LIBRARY_DIR)),
         pystray.MenuItem("打开日志文件夹", menu_folder(LOG_DIR)),
         pystray.Menu.SEPARATOR,
