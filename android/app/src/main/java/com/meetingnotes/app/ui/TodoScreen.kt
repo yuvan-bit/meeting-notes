@@ -7,6 +7,8 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,16 +23,22 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.TaskAlt
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -153,24 +161,55 @@ fun TodoScreen(
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 108.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Column {
-                    Text(
-                        "待办",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        if (pending > 0) "有 $pending 件待确认，点开核对后再提醒" else "按截止时间整理，点开可查看消息依据",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            "今日安排",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "待办",
+                            style = MaterialTheme.typography.headlineLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        Text(
+                            if (pending > 0) "$pending 件需要你确认" else "按时间顺序，下一步一目了然",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.CalendarToday,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                            Text(
+                                LocalDate.now().format(DateTimeFormatter.ofPattern("M月d日")),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                    }
                 }
             }
             if (next != null) {
@@ -190,29 +229,45 @@ fun TodoScreen(
                 item(key = "reminder-settings") { ReminderSettings(notifications) }
             }
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("我的和待确认", style = MaterialTheme.typography.bodySmall)
-                        Switch(
-                            checked = onlyMine,
-                            onCheckedChange = { onlyMine = it },
-                            modifier = Modifier.padding(start = 6.dp),
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (state.pendingOps.isNotEmpty()) {
-                            Text(
-                                "${state.pendingOps.size} 项待同步",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error,
+                Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    if (onlyMine) "我的和待确认" else "全部任务",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    if (onlyMine) "包含尚未分配的待确认事项" else "显示所有分配状态",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = onlyMine,
+                                onCheckedChange = { onlyMine = it },
+                                modifier = Modifier.padding(start = 10.dp),
                             )
                         }
-                        IconButton(onClick = { scope.launch { TodoSyncScheduler.enqueue(context) } }) {
-                            Icon(Icons.Filled.Refresh, contentDescription = "同步")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (state.pendingOps.isNotEmpty()) {
+                                Surface(color = MaterialTheme.colorScheme.errorContainer, shape = CircleShape) {
+                                    Text(
+                                        "${state.pendingOps.size} 待同步",
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                }
+                            }
+                            IconButton(onClick = { scope.launch { TodoSyncScheduler.enqueue(context) } }) {
+                                Icon(Icons.Filled.Refresh, contentDescription = "同步待办")
+                            }
                         }
                     }
                 }
@@ -225,33 +280,55 @@ fun TodoScreen(
             }
             if (sections.isEmpty() && next == null) {
                 item {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surface
-                        )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
                     ) {
-                        Text(
-                            if (mainPhone) "暂时没有要办的事。可用右下角的加号新建，也可以在设置中选择聊天会话，收到通知后由手机识别。"
-                            else "暂无待办。此设备仅采集消息，提醒会发到主手机。",
-                            modifier = Modifier.padding(20.dp),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Column(modifier = Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape) {
+                                Icon(
+                                    Icons.Filled.TaskAlt,
+                                    contentDescription = null,
+                                    modifier = Modifier.padding(12.dp).size(26.dp),
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                            Text("今天暂时清爽", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (mainPhone) "有新的事情时会整理在这里。也可以直接新建一项，设好截止时间后继续手头的事。"
+                                else "此设备负责采集消息，提醒会发送到主手机。",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (mainPhone) TextButton(onClick = onCreate) { Text("新建一项") }
+                        }
                     }
                 }
             }
             sections.forEach { section ->
                 item(key = section.group.name) {
-                    Text(
-                        "${section.group.label} · ${section.items.size}",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = if (section.group == TodoGroup.OVERDUE) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            Modifier.size(8.dp).background(
+                                if (section.group == TodoGroup.OVERDUE) MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.primary,
+                                CircleShape,
+                            ),
+                        )
+                        Text(
+                            section.group.label,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (section.group == TodoGroup.OVERDUE) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text("${section.items.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 items(section.items, key = { it.id }) { todo ->
                     TodoCard(
@@ -262,14 +339,12 @@ fun TodoScreen(
                 }
             }
         }
-        FloatingActionButton(
+        ExtendedFloatingActionButton(
             onClick = onCreate,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(20.dp),
-        ) {
-            Icon(Icons.Filled.Add, contentDescription = "新建待办")
-        }
+            modifier = Modifier.align(Alignment.BottomEnd).padding(horizontal = 20.dp, vertical = 18.dp),
+            icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+            text = { Text("新建待办") },
+        )
     }
 }
 
@@ -290,13 +365,15 @@ private fun ReminderSettings(notifications: Boolean) {
                 Toast.makeText(context, "请在系统设置中检查应用权限", Toast.LENGTH_LONG).show()
             }
         },
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
     ) {
         Text(
             if (!notifications) "待办通知已关闭，点此开启「临近截止与紧急变更」通知。"
             else "提醒可能延迟。点此允许「闹钟和提醒」，让手机准时通知。",
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onTertiaryContainer,
         )
     }
 }
@@ -330,21 +407,62 @@ private fun NextActionCard(
         else -> todo.deadlineLabel()
     }
     val urgent = pastDay || (left != null && left <= 900_000)
+    val containerColor = if (urgent) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer
+    val contentColor = if (urgent) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
-        colors = CardDefaults.cardColors(containerColor = if (urgent) MaterialTheme.colorScheme.errorContainer
-            else MaterialTheme.colorScheme.primaryContainer),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = containerColor),
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("下一件事  ·  $label", style = MaterialTheme.typography.labelLarge)
-            Text(todo.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
-                maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(
+                    if (urgent) Icons.Filled.WarningAmber else Icons.Filled.Schedule,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = contentColor,
+                )
+                Text(
+                    if (urgent) "优先处理" else "下一件事",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = contentColor,
+                )
+            }
+            Text(
+                todo.title,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                color = contentColor,
+            )
+            Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f), shape = RoundedCornerShape(12.dp)) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.CalendarToday,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                        tint = if (urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    )
+                    Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+                }
+            }
             val source = listOfNotNull(todo.sourceTitle, todo.detail.takeIf { it.isNotBlank() }).joinToString(" · ")
             if (source.isNotBlank()) {
-                Text(source, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(source, style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, color = contentColor.copy(alpha = 0.82f))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onComplete, enabled = !busy) { Text("已完成") }
+            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                Button(onClick = onComplete, enabled = !busy) {
+                    Icon(Icons.Filled.CheckCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("完成")
+                }
                 if (canSnooze) {
                     TextButton(onClick = onLater, enabled = !busy) { Text("10 分钟后提醒") }
                 }
@@ -355,47 +473,62 @@ private fun NextActionCard(
 
 @Composable
 private fun TodoCard(todo: TodoItem, overdue: Boolean, onClick: () -> Unit) {
+    val accent = when {
+        overdue -> MaterialTheme.colorScheme.error
+        todo.priority == "high" -> MaterialTheme.colorScheme.tertiary
+        todo.priority == "low" -> MaterialTheme.colorScheme.outline
+        else -> MaterialTheme.colorScheme.primary
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
-        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
-            Box(
-                modifier = Modifier
-                    .padding(top = 5.dp)
-                    .size(8.dp)
-                    .background(
-                        when (todo.priority) {
-                            "high" -> MaterialTheme.colorScheme.error
-                            "low" -> MaterialTheme.colorScheme.outline
-                            else -> MaterialTheme.colorScheme.primary
-                        },
-                        androidx.compose.foundation.shape.CircleShape,
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 14.dp), verticalAlignment = Alignment.Top) {
+            Box(Modifier.padding(top = 5.dp).size(9.dp).background(accent, CircleShape))
+            Spacer(Modifier.size(11.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Surface(color = accent.copy(alpha = 0.13f), shape = CircleShape) {
+                        Text(
+                            if (overdue) "已逾期" else when (todo.priority) {
+                                "high" -> "优先"
+                                "low" -> "稍后"
+                                else -> "待办"
+                            },
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accent,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    if (todo.dueInferred) {
+                        Text("推算时间", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        todo.deadlineLabel().ifBlank { "未设截止时间" },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (overdue) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-            )
-            Spacer(Modifier.size(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
+                }
                 Text(
                     todo.title,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val meta = buildList {
-                    todo.deadlineLabel().takeIf { it.isNotBlank() }?.let { add(it) }
-                    if (todo.dueInferred) add("按消息时间推算")
-                    if (todo.sourceTitle != null) add(todo.sourceTitle)
-                }
-                if (meta.isNotEmpty()) {
+                if (!todo.sourceTitle.isNullOrBlank()) {
                     Text(
-                        meta.joinToString(" · "),
+                        todo.sourceTitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (overdue) MaterialTheme.colorScheme.error else
-                            MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

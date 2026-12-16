@@ -24,34 +24,85 @@ def guard(fn):
 
 def mount(open_provider):
     with gr.Tab('学期课表与通知核对', id='semester'):
-        gr.Markdown('''### 一次导入整学期
-按北京时间展开。先填写校历第一周的周一，再选文件、读取企微日程或粘贴整表。''')
-        with gr.Row():
-            first = gr.Textbox(label='第一周的周一', placeholder='2026-09-07')
-            weeks = gr.Number(label='教学周数', value=18, minimum=1, maximum=53, precision=0)
-        file = gr.File(label='单张工作表 · 读取后替换下方编辑区', file_types=['.csv','.tsv','.txt','.xlsx'], type='filepath')
+        gr.Markdown(
+            '''## 把一学期的安排，整理成一张清楚的课表
+按北京时间展开。先确认校历，再导入课表、检查每次上课日期，最后导出到手机。''',
+            elem_classes='workspace-hero',
+        )
         snapshots = gr.State({})
-        with gr.Accordion('可选 · 已授权的企业微信日程', open=False):
-            gr.Markdown('需要本机官方 wecom-cli 授权。按学期分段查询，保留实际返回的北京时间单日日程。重新读取会替换编辑区，独立教务小程序需另行导出。')
-            fetch = gr.Button('读取企微整学期日程并比较本页上次结果')
-            diff = gr.Textbox(label='变动核对', interactive=False)
-        table = gr.Textbox(label='课表原文 · 一行一个上课规律，检查后可编辑', lines=6, placeholder=SAMPLE, buttons=['copy'], interactive=True)
-        with gr.Accordion('横排表格、截图和节次表怎么用', open=False):
-            gr.Textbox(value=FORMAT, label='复制给网页 AI，另附可外发的课表，核对后把结果粘回编辑区', buttons=['copy'], interactive=False)
-            example = gr.Button('用虚构课表替换编辑区')
-        periods = gr.Textbox(label='只有节次时填写学校作息，每行 节次,开始,结束', placeholder='''1,08:00,08:45
-2,08:55,09:40''', lines=2)
-        inputs = [first, weeks, table, periods]
         digest = gr.State('')
-        scan = gr.Button('展开学期并检查冲突', variant='primary')
-        result = gr.Textbox(label='逐次核对', lines=5, max_lines=10, interactive=False)
-        save = gr.Button('确认课表，导出手机 JSON 和日历 ICS')
-        files = gr.File(label='JSON 用于应用内查看，ICS 供系统日历导入，含课前 15 分钟提醒。请避免重复导入。', file_count='multiple', interactive=False)
-        gr.Markdown('''### 多通知交叉核对
-可同时使用微信、企微、手动补录与课表。删除无关信息后再生成材料。''')
+
+        with gr.Group(elem_classes='semester-section'):
+            gr.Markdown('### 01 · 校历范围', elem_classes='workspace-section-title')
+            gr.Markdown('请使用学校校历确认第一教学周。周数按校历填写，应用不会从一周课程推测整学期。', elem_classes='workspace-note')
+            with gr.Row():
+                first = gr.Textbox(label='第一教学周的周一', placeholder='2026-09-07', scale=2)
+                weeks = gr.Number(label='教学周数', value=18, minimum=1, maximum=53, precision=0, scale=1)
+
+        with gr.Group(elem_classes='semester-section'):
+            gr.Markdown('### 02 · 导入或粘贴课程', elem_classes='workspace-section-title')
+            gr.Markdown('文件入口支持单张工作表，格式为 CSV、TSV、TXT 或 XLSX。读取后会替换编辑区内容。', elem_classes='workspace-note')
+            with gr.Row(equal_height=True):
+                file = gr.File(
+                    label='选择课表文件',
+                    file_types=['.csv', '.tsv', '.txt', '.xlsx'],
+                    type='filepath',
+                    scale=3,
+                )
+                with gr.Column(scale=2):
+                    gr.Textbox(
+                        value=FORMAT,
+                        label='横排课表、截图或节次表的整理指引',
+                        info='可复制给网页 AI 整理。逐项核对后，再粘贴回左侧编辑区。',
+                        lines=7,
+                        max_lines=10,
+                        buttons=['copy'],
+                        interactive=False,
+                    )
+                    example = gr.Button('填入虚构课表示例', variant='secondary', size='sm')
+            with gr.Accordion('可选 · 从已授权的企业微信日程读取', open=False):
+                gr.Markdown('需要本机官方 wecom-cli 授权。按学期分段查询，保留实际返回的北京时间单日日程。重新读取会替换编辑区，独立教务小程序需另行导出。')
+                fetch = gr.Button('读取企微日程并比较上次结果', variant='secondary')
+                diff = gr.Textbox(label='变动核对', interactive=False)
+            table = gr.Textbox(
+                label='课表编辑区 · 一行一个上课规律，识别后请核对并修改',
+                info='保留单双周、停课周、地点变化和待核对项。编辑器内容只保存在本机工作台。',
+                lines=8,
+                max_lines=18,
+                placeholder=SAMPLE,
+                buttons=['copy'],
+                interactive=True,
+            )
+            periods = gr.Textbox(
+                label='只有节次时补充学校作息',
+                info='每行填写 节次,开始,结束。不要猜测作息时间。',
+                placeholder='''1,08:00,08:45
+2,08:55,09:40''',
+                lines=2,
+            )
+
+        inputs = [first, weeks, table, periods]
+        with gr.Group(elem_classes='semester-section'):
+            gr.Markdown('### 03 · 展开学期，核对后导出', elem_classes='workspace-section-title')
+            gr.Markdown('先检查首末周、单双周和每次上课日期，再确认导出。原始课表不会因预览自动替换。', elem_classes='workspace-note')
+            scan = gr.Button('展开学期并检查冲突', variant='primary')
+            result = gr.Textbox(label='逐次课次核对', lines=5, max_lines=12, interactive=False)
+            save = gr.Button('确认课表并导出手机 JSON 与日历 ICS', variant='primary')
+            gr.Markdown('JSON 用于应用内查看。ICS 可导入系统日历并含课前 15 分钟提醒，请避免重复导入。', elem_classes='workspace-note')
+            files = gr.File(
+                label='导出文件',
+                file_count='multiple',
+                interactive=False,
+            )
+
+        gr.Markdown(
+            '''### 多通知交叉核对
+可同时使用微信、企微、手动补录与课表。先删除无关信息，再生成核对材料。''',
+            elem_classes='workspace-section-title',
+        )
         with gr.Row():
             hours = gr.Dropdown([1, 3, 6, 12, 24], value=6, label='手机已上传通知 · 最近几小时')
-            read = gr.Button('追加已配对手机的通知')
+            read = gr.Button('追加已配对手机的通知', variant='secondary')
         status = gr.Textbox(label='读取情况', interactive=False)
         with gr.Accordion('可选 · 电脑微信独立窗口补采（实验）', open=False):
             gr.Markdown('请在 Windows 微信单独打开目标聊天，保持窗口可见。点击启动后会读取已有和随后显示的文字，每约 4 秒一次，限 30 分钟、200 条。页面休眠、刷屏、图片和语音可能漏收。仅在本机核对，不会自动发给 AI 或推送手机。')

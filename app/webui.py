@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import os
 import subprocess
 import sys
@@ -44,6 +45,109 @@ CONTENT_TYPES = [
 ]
 
 TEXT_SUFFIXES = {".md", ".txt", ".json", ".srt", ".csv", ".log"}
+
+WORKSPACE_THEME = gr.themes.Soft(
+    primary_hue=gr.themes.colors.green,
+    secondary_hue=gr.themes.colors.orange,
+    neutral_hue=gr.themes.colors.stone,
+).set(
+    body_background_fill="#F5F3EC",
+    body_background_fill_dark="#151A17",
+    body_text_color="#193A31",
+    body_text_color_dark="#E8E7DF",
+    block_background_fill="#FFFDF8",
+    block_background_fill_dark="#202722",
+    block_border_color="#E1DDD2",
+    block_border_color_dark="#39433C",
+    button_primary_background_fill="#285B4A",
+    button_primary_background_fill_hover="#204A3D",
+    button_primary_background_fill_dark="#39735E",
+    button_primary_text_color="#FFFDF8",
+    button_secondary_background_fill="#EEE8DE",
+    button_secondary_background_fill_dark="#303931",
+    button_secondary_text_color="#594B42",
+    button_secondary_text_color_dark="#E8E2D9",
+)
+
+WORKSPACE_CSS = r"""
+.gradio-container {
+    width: 100% !important;
+    max-width: 1480px !important;
+    margin: 0 auto !important;
+    padding-left: clamp(16px, 3vw, 42px) !important;
+    padding-right: clamp(16px, 3vw, 42px) !important;
+}
+.workspace-hero {
+    margin: 10px 0 16px;
+    padding: 20px 24px;
+    border: 1px solid var(--block-border-color);
+    border-radius: 22px;
+    background: linear-gradient(125deg, var(--block-background-fill), var(--background-fill-secondary));
+}
+.workspace-hero h1 { margin: 0 0 8px; letter-spacing: .015em; }
+.workspace-hero p { margin: 4px 0; color: var(--body-text-color-subdued); }
+.workspace-section-title { margin: 8px 0 2px; }
+.workspace-section-title h2, .workspace-section-title h3 { margin-bottom: 3px; }
+.workspace-settings {
+    align-self: stretch;
+    padding-left: 18px;
+    border-left: 1px solid var(--block-border-color);
+}
+.workspace-dropzone {
+    min-height: 250px;
+    border: 1.5px dashed var(--border-color-accent) !important;
+    border-radius: 18px !important;
+}
+.workspace-primary-action button {
+    min-height: 48px;
+    border-radius: 14px;
+    font-weight: 700;
+}
+.workspace-status {
+    border-left: 3px solid var(--color-accent);
+    padding-left: 14px;
+}
+.workspace-note {
+    border-left: 3px solid #897A94;
+    padding: 10px 14px;
+    border-radius: 0 12px 12px 0;
+    background: rgba(137, 122, 148, .08);
+}
+.dark .workspace-note {
+    border-left-color: #B8A9C3;
+    background: rgba(184, 169, 195, .09);
+}
+.semester-section {
+    margin: 10px 0;
+    padding: 16px 18px;
+    border: 1px solid var(--block-border-color);
+    border-radius: 18px;
+    background: var(--block-background-fill);
+}
+.semester-section h3 { margin-top: 0; }
+@media (max-width: 760px) {
+    .workspace-hero { padding: 16px; border-radius: 16px; }
+    .workspace-settings { padding-left: 0; border-left: 0; }
+    .workspace-dropzone { min-height: 190px; }
+    .semester-section { padding: 12px; }
+}
+"""
+
+
+def _blocks_style_kwargs() -> dict:
+    """Use the Gradio 5 Blocks style API when the installed version exposes it."""
+    parameters = inspect.signature(gr.Blocks.__init__).parameters
+    if "theme" in parameters and "css" in parameters:
+        return {"theme": WORKSPACE_THEME, "css": WORKSPACE_CSS}
+    return {}
+
+
+def _launch_style_kwargs() -> dict:
+    """Gradio 6 moved theme and CSS from Blocks to launch."""
+    parameters = inspect.signature(gr.Blocks.launch).parameters
+    if "theme" in parameters and "css" in parameters:
+        return {"theme": WORKSPACE_THEME, "css": WORKSPACE_CSS}
+    return {}
 
 
 def _status_markdown(result: JobResult) -> str:
@@ -292,25 +396,35 @@ def process(
 
 def build_demo() -> gr.Blocks:
     initial_entries = filter_entries(rebuild_index(), "全部", "")
-    with gr.Blocks(title="本地会议与课程纪要工作台") as demo:
+    with gr.Blocks(title="本地会议与课程纪要工作台", **_blocks_style_kwargs()) as demo:
         gr.Markdown(
-            "# 本地会议与课程纪要工作台\n"
-            "录音在电脑上转写。选择网页 AI 后先归档逐字稿，在 **资料库 → 网页总结** 中预览材料并导入答案。"
-            "工作台不会自动将内容发送给第三方 AI。"
+            "# 会议与课程，清楚留下来\n"
+            "先导入录音，确认识别与总结方式，再开始处理。结果会归档到本机资料库。\n\n"
+            "录音在电脑上转写。选择网页 AI 后，请先在 **资料库 → 网页总结** 中预览材料并导入答案。"
+            "工作台不会自动将内容发送给第三方 AI。",
+            elem_classes="workspace-hero",
         )
 
-        with gr.Row():
-            open_summary = gr.Button("进入资料库 · 网页总结", size="sm")
-            open_term = gr.Button("整学期导入 · 多通知核对", size="sm")
-        with gr.Row():
+        with gr.Row(elem_classes="workspace-shortcuts"):
+            open_summary = gr.Button("资料库 · 网页总结", variant="secondary", size="sm")
+            open_term = gr.Button("课表 · 多通知核对", variant="secondary", size="sm")
+
+        gr.Markdown(
+            "### 01 · 导入录音并选择处理方式\n"
+            "支持常见音频和视频格式。选择文件后，检查会议/课程类型与总结方式。",
+            elem_classes="workspace-section-title",
+        )
+        with gr.Row(equal_height=True, elem_classes="recording-flow"):
             file_input = gr.File(
-                label="会议 / 课程录音或视频",
+                label="选择会议或课程录音 / 视频",
                 file_types=AUDIO_VIDEO_TYPES,
                 file_count="single",
                 type="filepath",
-                scale=3,
+                scale=5,
+                elem_classes="workspace-dropzone",
             )
-            with gr.Column(scale=1):
+            with gr.Column(scale=2, elem_classes="workspace-settings"):
+                gr.Markdown("**识别与归档**", elem_classes="workspace-section-title")
                 type_input = gr.Dropdown(
                     label="内容类型",
                     choices=CONTENT_TYPES,
@@ -321,6 +435,7 @@ def build_demo() -> gr.Blocks:
                     label="总结方式",
                     choices=[("网页 AI · 稍后导入", "web"), ("仅转写", "transcript_only"), ("本地 Ollama", "local")],
                     value=config.SUMMARY_MODE,
+                    info="网页 AI 模式只在本机准备材料，需你检查后自行提交。",
                 )
                 model_input = gr.Dropdown(
                     label="本地摘要模型",
@@ -330,26 +445,32 @@ def build_demo() -> gr.Blocks:
                 )
                 summary_input.change(lambda mode: gr.update(visible=mode == "local"), summary_input, model_input)
 
-        with gr.Row():
+        gr.Markdown(
+            "### 02 · 补充识别线索（可选）",
+            elem_classes="workspace-section-title",
+        )
+        with gr.Row(elem_classes="workspace-options"):
             hotwords_input = gr.Textbox(
-                label="热词（可选）",
+                label="识别热词",
                 value=config.ASR_HOTWORDS,
                 placeholder="产品名 人名 项目代号 课程术语，用空格分隔",
+                info="只帮助语音识别，不会自动改写原始音频。",
                 scale=1,
             )
             speakers_input = gr.Textbox(
-                label="发言人映射（可选）",
+                label="发言人映射",
                 placeholder="0=张三,1=李四",
+                info="例如 0=张三,1=李四。说话人编号只在本条录音内有效。",
                 scale=1,
             )
 
-        with gr.Row():
-            run_button = gr.Button("开始转写", variant="primary", scale=2)
-            check_button = gr.Button("环境自检", scale=1)
+        with gr.Row(elem_classes="workspace-actions"):
+            run_button = gr.Button("开始转写并归档", variant="primary", scale=3, elem_classes="workspace-primary-action")
+            check_button = gr.Button("环境自检", variant="secondary", scale=1)
 
-        status_output = gr.Markdown("等待上传文件。")
+        status_output = gr.Markdown("上传录音后即可开始。处理状态与结果会显示在这里。", elem_classes="workspace-status")
 
-        with gr.Tabs() as main_tabs:
+        with gr.Tabs(elem_classes="workspace-results") as main_tabs:
             with gr.Tab("纪要 / 笔记"):
                 minutes_output = gr.Markdown()
             with gr.Tab("逐字稿"):
@@ -558,6 +679,7 @@ def main() -> None:
                 inbrowser=False,
                 footer_links=[],
                 favicon_path=str(icon) if icon.is_file() else None,
+                **_launch_style_kwargs(),
             )
             return
         except OSError as exc:

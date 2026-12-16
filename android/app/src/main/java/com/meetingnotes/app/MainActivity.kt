@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.meetingnotes.app.capture.CaptureUploadScheduler
+import com.meetingnotes.app.course.CourseUiPreviewScreen
 import com.meetingnotes.app.data.LocalRecording
 import com.meetingnotes.app.notify.DailyDigestScheduler
 import com.meetingnotes.app.sync.ChatMaintenanceScheduler
@@ -54,7 +55,11 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
                 ) {
-                    AppRoot(taskLink.value) { taskLink.value = null }
+                    if (BuildConfig.COURSE_UI_PREVIEW) {
+                        CourseUiPreviewScreen()
+                    } else {
+                        AppRoot(taskLink.value) { taskLink.value = null }
+                    }
                 }
             }
         }
@@ -62,6 +67,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (BuildConfig.COURSE_UI_PREVIEW) return
         val container = (application as MeetingApp).container
         container.recordings.items.value
             .filter {

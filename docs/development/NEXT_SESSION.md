@@ -1,6 +1,6 @@
 # 会议记录开发交接
 
-最后更新：2026-12-16 01:45（北京时间）。仓库 `main` 工作区干净，HEAD `74780e4`（0.4.3 发布与文档），下接 `39e0d2c`（0.4.0~0.4.3 WIP 快照）和 `2183173`。本地领先 `origin/main` 14 个提交，尚未推送。
+最后更新于 2026-12-16 20:57（北京时间）。HEAD 为 `96e6d94`（0.4.3 交接文档），本地领先 `origin/main` 15 个提交。当前有 Android 与 Windows 工作台 UI 重构及扫码页修复改动尚未提交，也未发布线上。
 
 协作约定：用户允许并行分工、旧录音本地测试；以同一台小米主手机采集并提醒，超级岛暂缓；不要读取网页凭据，不要把私人录音/逐字稿上传外部模型；交接中不记录凭据或私人内容。
 
@@ -9,14 +9,64 @@
 | 项目 | 状态 |
 |---|---|
 | 线上 Android | **0.4.3 / versionCode 13**，2026-12-16 01:12 通过现有更新服务发布 |
-| 手机 | **0.4.3 已安装**：ADB 只读 `lastUpdateTime=2026-12-16 01:20:11`；型号 2510DRK44C，纯 `arm64-v8a` |
+| 手机 | **0.4.6 本地修复候选版已安装**：通过 ADB 覆盖安装，保留应用数据；型号 2510DRK44C，纯 `arm64-v8a`。尚未由用户重新打开扫码页复测 |
 | 服务器更新服务 | `latest.json` = 0.4.3、versionCode 13；APK 31,855,384 字节 |
 | 服务器后端 | **未随本次更新**：代码和数据库沿用 2026-12-15 10:59 的 0.4.0 部署 |
-| 本机回归 | Android 75 项 JVM 测试通过；Python 250 通过、1 跳过 |
+| 本机回归 | Android 80 项 JVM 测试全部通过；Python 250 通过、1 跳过 |
 | Linux 微信补采 | `meeting-wechat` / `meeting-wechat-inbox` active，登录与真实通知仍未验证 |
-| 工作区 | 无未提交源码改动；`dist/`、`tmp/` 在 `.gitignore` 中 |
+| 工作区 | UI 重构源码与本交接文件尚未提交；候选 APK 在 `tmp/`，未发布 |
 
-## Android 0.4.3（已完成并发布）
+## Android 与 Windows UI 重构（当前源码含 0.4.6 本地诊断修复候选，未发布）
+
+- 视觉采用暖纸白、墨绿、陶土橙与灰紫提示色。大标题、录音波形和分组留白形成识别度，同时保留清晰导航与常用操作。
+- Android 端重做录音、笔记、待办、设置、配对、诊断与课表页面。课表有学期进度、七日切换、单日课程卡片、空课日与冲突提示。用户可从设置进入导入，再按周和日期查看。
+- 教务扫码页重整操作栏、提示、状态和网页容器，支持页面横向滚动与缩放，并显示加载、HTTP、网络和证书错误。现有学校域名限制与手动识别逻辑保留。用户截图里的二维码白字遮挡仍待确认，尚未在真机打开学校页面验证是否来自网页渲染。
+- Windows Gradio 工作台重做录音导入和学期课表导入布局，保留原有事件绑定、隐私提示与本机编辑逻辑。浏览器中载入虚构课表示例后展开为 39 次上课日期，18 周内的空周与冲突结果均有显示。未确认导出，也未写入真实课表。Gradio 6.30.0 页面生成 166 个组件、54 个事件绑定。
+- Android JVM 80 项通过，Python 回归 `250 passed, 1 skipped`，Release 构建成功。`COURSE_UI_PREVIEW=false`，设备预览只在 QA 构建中开启，候选包未混入合成课表入口。当前手机已安装 0.4.5 / versionCode 15，未清除应用数据。
+- 候选 APK 位于 `tmp/meeting-notes-0.4.4-ui-redesign-candidate.apk`，与 `android/app/build/outputs/apk/release/app-release.apk` 字节一致。SHA-256 为 `DAC169204BAE1C61FB5171D602A0101BF11D02FEB6FCD48C6BF0CFE34C552C0F`。签名校验通过，证书 SHA-256 与 0.4.3 相同，为 `2665753b688608fd885b4aee2b9175e61a564bdad49b8004f72dd183a1487f49`。线上仍为 0.4.3。
+- 真机课表预览截图为 `tmp/course-ui-preview.png`，只包含合成课程数据。
+- 真机检查读取了录音首页与合成课表截图。ADB 读取屏幕正常，但 `adb shell input tap` 被系统拒绝，报 `INJECT_EVENTS` 权限不足，因此没能点进设置或教务扫码页。二维码覆盖问题、课表页实际点击路径和各页面滚动细节仍须真机交互验证。桌面浏览器的可访问性树与样例展开流程已检查，浏览器截图接口未能取得图像，桌面视觉细节仍可继续人工检查。
+- 主要源码位于 `android/app/src/main/java/com/meetingnotes/app/ui/`、`android/app/src/main/java/com/meetingnotes/app/course/AcademicPortalDialog.kt`、`SemesterScreen.kt`、`SemesterCalendar.kt`，以及 `app/webui.py`、`app/semester_ui.py`。
+
+## 2026-12-16 企微扫码页二次修复（0.4.4 versionCode 14 本地候选，未发布）
+
+- 新截图仍显示学校 CAS 登录页内的企微二维码被裁切，并有白色状态字覆盖。确认 CAS 页面将扫码 iframe 固定为 189×290 CSS 像素；网页同时存在跨域企微扫码页的状态遮罩。应用无法访问或删除跨域页面里的文字。
+- `AcademicPortalDialog.kt` 现仅在 `cas.hbc.edu.cn` 主页面注入样式，将外层 `#qrcodeIframe` 调整为自适应宽度与 360–460 CSS 像素高度，并观察 CAS 页面重建该 iframe 的情况。顶部按钮在 CAS 页面显示为「刷新二维码」，底部状态提示也给出刷新指引。此改动意在解决外框裁切并让用户可重新获取二维码，扫码流程仍须实机确认。
+- `:app:testDebugUnitTest :app:assembleRelease` 全部成功，80 项 JVM 测试通过，release lint 通过。候选包 `tmp/meeting-notes-0.4.4-cas-frame-fix.apk`，versionCode 14 / versionName 0.4.4，SHA-256 `C7834524463C0F27C89CD5AE379108AE0284D83FFB48E0B5F510DA13D9F6BF8F`。签名证书 SHA-256 为 `2665753b688608fd885b4aee2b9175e61a564bdad49b8004f72dd183a1487f49`，与 0.4.3 相同。
+- 该候选包已通过 `adb install -r` 覆盖安装到连接手机，未清除应用数据；线上更新服务仍保持 0.4.3，未发布 APK。ADB 输入注入此前返回 `INJECT_EVENTS` 权限不足，尚未能在手机上打开 CAS 页观察新 iframe 布局，也未扫码或读取课表数据。
+
+## 2026-12-16 用户复测后的扫码页纠正（0.4.4 versionCode 14 本地候选，未发布）
+
+- 用户 19:40 左右的新截图显示二维码区域宽度增大，但可见高度仍不变。此前把 iframe 从学校原设 189px 加宽到 360px，却没有解除 iframe 原有 `scrolling="no"`，因此造成扫码图变大、裁切仍在。撤回该宽度放大是本轮纠正，先前“固定 iframe 是根因”的结论不完整。
+- 只读取 CAS 登录父页公开结构/样式，没有请求、输出或记录企微 iframe 的地址、查询参数或二维码内容。确认 iframe 节点有 `scrolling="no"`；登录页使用 `.login-page` 的 overflow 裁切样式和居中、最大高度登录容器。新注入仅在 CAS 主页面放开登录卡片/页面高度限制、允许页面与 iframe 上下滚动，将二维码宽度限制到 240 CSS px、高度提高到最多 520 CSS px，并观察 iframe 尺寸/类名/scrolling 属性变动以重新应用布局。二维码文字遮罩未作移除，因其显示状态/来源仍未真机确认。
+- Android JVM 80 项测试通过，Release 构建与 lint 通过，JS 布局脚本语法和关键规则检查通过。候选包 `tmp/meeting-notes-0.4.4-cas-scroll-fix.apk`，versionCode 14 / versionName 0.4.4，SHA-256 `35F136218E2AC49F3433B50C28A7B9147E7AE1B2F4F9363D0157C8952E19F911`，签名证书与线上 0.4.3 相同。已于 `19:50:57` 用 `adb install -r` 覆盖安装，保留应用数据；没有发布线上。
+- 尚未对这版进行真机扫码页视觉确认。ADB `input tap` 报 `INJECT_EVENTS` 权限不足，不能代替用户点开课程入口；需手机上重新打开教务网页，确认完整二维码四角/边距、上下滚动和扫码识别。二维码不得解码，不提交凭据。
+
+## 2026-12-16 用户复测显示扫码区空白（20:10 候选，未发布）
+
+- 用户 20:02 截图显示 CAS 登录卡片和企微扫码/账号登录切换条可见，但二维码区域全白。截图拍于 20:10 安装 0.4.4 诊断版之前，不能作为新版本复测结果。
+- 后续源码复核发现当时交接所称“撤回 `.login-page` / `.login-container` 改写”与实际源码不符：CAS 样式仍调整了 `#qcodepc`、`.login-page`、`.login-container`。目前保留这些布局样式等待诊断结果，不据截图断言它们就是空白根因。
+- Android JVM 80 项测试通过，Release 构建与 lint 通过，布局及诊断 JavaScript 语法检查通过。候选 `tmp/meeting-notes-0.4.4-cas-frame-diagnostics.apk`，versionCode 14 / versionName 0.4.4，SHA-256 `10489742A68E226E9BAD71249C81431DB3B0DC0AE2D329DF91CA8EEFB42B2125`，签名证书仍与线上 0.4.3 相同。于 20:10:16 覆盖安装，未清除数据、未发布。
+- 当时需先用 0.4.4 复测；该版本随后被 0.4.5 覆盖。ADB `input tap` 仍受 `INJECT_EVENTS` 限制。不要解码二维码或提交凭据。
+
+## 2026-12-16 企微扫码页诊断版（0.4.5 versionCode 15，本地候选，未发布）
+
+- `AcademicPortalDialog.kt` 的 CAS 父页诊断新增 iframe 可见性、矩形尺寸、视口/祖先裁切、样式注入情况与滚动属性。父页面加载后立即、700ms、1800ms 进行有限重测，并用页面代次丢弃过期回调。不会读取子文档、URL、页面文字、二维码或凭据。
+- 被拦截的子框架跳转、嵌入页网络/HTTP/证书错误会显示通用状态，不公开目标地址。状态条还报告当前 WebView 的第三方 Cookie 开关，本次没有更改 Cookie 策略。
+- `:app:testDebugUnitTest :app:assembleRelease` 成功，80 项 JVM 测试通过，Release lint 通过。两段注入 JavaScript 通过 Node 语法检查，`git diff --check` 通过。
+- 候选包 `tmp/meeting-notes-0.4.5-cas-frame-diagnostics.apk`，versionCode 15 / versionName 0.4.5，大小 31,907,804 字节，SHA-256 `DFD485C94D3F701F198EBD5629B25D292BE21D88D017E1B2696892CB0E9C55D5`。签名证书与线上 0.4.3 相同（SHA-256 `2665753b688608fd885b4aee2b9175e61a564bdad49b8004f72dd183a1487f49`）。已用 `adb install -r` 安装到手机，保留应用数据，未发布。
+- 尚未在 0.4.5 上打开扫码页。需用户重新打开教务入口后复测并提供底部状态与扫码区截图。不要解码二维码、读取或提交凭据。
+
+## 2026-12-16 企微扫码框高度修复候选（0.4.6 versionCode 16，未发布）
+
+- 用户 20:41 左右提供的 0.4.5 截图显示诊断为 `扫码框 189×0 CSS px`，可见且无裁切，样式注入已应用。由此确认当前白屏首先是 iframe 实际高度为 0；单有 CSS 样式节点并没有令 WebView 中的 iframe 获得高度。`加载事件 0` 可能是监听器安装晚于首次加载，不能据此断定子页没有加载。
+- `AcademicPortalDialog.kt` 对 CAS 页面 iframe 增加幂等的行内 `!important` 高度写入，并按视口设置 360–520 CSS px 高度，诊断同时回报计算高度。保留 189 CSS px 扫码宽度和既有跨域隐私边界。
+- `:app:testDebugUnitTest :app:assembleRelease` 成功，80 项 JVM 测试通过，release lint 通过；两段注入 JavaScript 语法检查及 `git diff --check` 通过。
+- 候选包 `tmp/meeting-notes-0.4.6-cas-frame-height-fix.apk`，versionCode 16 / versionName 0.4.6，31,908,124 字节，SHA-256 `0722F37CCD24B68FB698441996C94B469BEF9E9A06A7AF290EAEF5AD1E3B1586`。签名证书 SHA-256 与线上 0.4.3 相同，为 `2665753b688608fd885b4aee2b9175e61a564bdad49b8004f72dd183a1487f49`。
+- 20:50 通过 `adb install -r` 覆盖安装到设备，系统确认 versionCode 16 / versionName 0.4.6，应用数据保留；未发布线上。安装前检查 AudioFlinger 无活动录音客户端。
+- **尚未完成真机复测**：更新安装后需重新进入教务扫码页，再检查底部计算高度是否大于 0、二维码区域是否显示。`adb shell input tap` 仍被系统 `INJECT_EVENTS` 权限拒绝，不能替用户点开页面。未读取二维码、iframe URL、网页凭据或正文。
+
+## Android 0.4.3（历史发布记录）
 
 - 发布：`dist/会议记录-0.4.3-release.apk`，31,855,384 字节，SHA-256 `bcd0a33bec44aec757af03cf7048edc371423b3dcfad899f5675a1ad84dfe7bf`；签名与 0.4.2 相同（证书 SHA-256 `2665753b688608fd885b4aee2b9175e61a564bdad49b8004f72dd183a1487f49`）。发布脚本 `tmp/release043-publish.sh`，0.4.2 的 APK 与 `latest.json` 备份在 `/var/lib/meeting-notes/backups/pre-043-20261216/` 并已校验。
 - 课表导入四入口：教务网页、课表截图、教务文件、粘贴课程列表。
@@ -33,10 +83,11 @@
 - Python：`250 passed, 1 skipped`（`tmp/regression-043.log`）。
 - 发布后经 `https://meeting-server.taile31a22.ts.net` 实际读取 `/api/v1/app/latest` 得到 0.4.3，完整下载 APK 并核对 SHA-256 一致；`/health` ok。`meeting-notes`、`meeting-wechat`、`meeting-wechat-inbox`、`napcat` 均 active、NRestarts=0，未重启、未改配置。
 - 手机：ADB 只读确认 0.4.2 于 01:20 更新到 0.4.3（版本名与 versionCode 均 13）。01:45 查看 Tailscale 时 `redmi-k90` 显示 offline（上次约 01:20），应用如需联网先确认手机 Tailscale 在线。
+- 0.4.3 阶段真机交互回归曾因手机离线未开始。当前设备已重新连入 ADB，安装的是未发布的 0.4.6 本地候选版；本轮仍受 `input tap` 权限限制，扫码页交互未完成。
 
 ### 尚未验证（真机功能）
 
-长截图 OCR 的真实识别质量（合并单元格、缺失分隔线、同节次多门课、单双周、拼接断行、超长图耗时/内存）；教务网页真实页面、企微扫码登录流程、列表结构与提取结果；按节次作息导入的保存/回读；预览后返回修改再确认；时间冲突提示；深色模式与大字体布局；取消对话框后的编辑保留行为。旧功能（通知采集、离线重试、提醒、小组件）在 0.4.3 上也未做真机回归。
+ADB 输入注入被系统限制，因此 0.4.6 扫码页与各页面点击路径还没有真机交互复测。教务网页二维码中心白字遮挡、企微扫码登录、列表结构与提取结果也未确认。课表导入后的保存/重开、深色模式、大字体布局及取消对话框后的编辑保留行为需继续实测。长截图 OCR 的真实识别质量（合并单元格、缺失分隔线、同节次多门课、单双周、拼接断行、超长图耗时/内存）仍须核对。旧功能（通知采集、离线重试、提醒、小组件）在 0.4.3 上也未做真机回归。
 
 ## 服务器与部署现状
 
@@ -61,11 +112,12 @@
 
 ## 下一步建议
 
-1. **先做 0.4.3 真机实测**（用户已完成安装）：按 `docs/wechat-review.md` 的流程测长截图 OCR、教务网页扫码登录与列表提取、按节次作息导入、预览→返回修改→确认保存→重新进入核对、冲突提示；记录失败样例与截图（不要提交私人课表/凭据）。
-2. 视需要部署服务端只读接口 `GET /api/v1/agent/chat/review`（先备份 server 与数据库，重启后验证 `/health` 与接口 404→200；手机不依赖）。
-3. Linux 微信 `服务器微信登录.bat` 扫码登录，观察 24–72 小时内存与通知覆盖；补掉线健康监控和「服务器→手机即时提醒」前先做双端对照统计。
-4. 按 [路线图](../personal-assistant-roadmap.md) 推进：统一 Room、离线冲突保护、身份/会话上下文/任务关联、提醒时间模型；ASR 评测（Qwen3-ASR 1.7B/0.6B、Qwen3-ForcedAligner、专业词库、低置信复核）；网页 AI 自动化前先人工验证。
-5. 不要 reset 工作区、不要丢弃已有数据；升级前确认手机未在录音，保护应用包与原始记录。
+1. **复查已安装的 0.4.6 扫码页修复候选**：在手机上重新打开教务网页，确认底部诊断的 iframe 高度大于 0，再看二维码是否显示。若高度正常且没有错误但仍为空白，就转查跨域子页面加载/绘制，不再盲调父页 CSS。若状态显示拦截或资源错误，再按该信号核对白名单或网络。ADB 输入注入报 `INJECT_EVENTS` 权限不足，无法由主代理代点。
+2. 继续检查笔记、待办、设置、配对和不同字体/深色模式下的布局。若可行，补充桌面 Gradio 页面截图的人工视觉复核。本机候选 APK 已在手机安装，测试前不要清除应用数据。
+3. 视需要部署服务端只读接口 `GET /api/v1/agent/chat/review`（先备份 server 与数据库，重启后验证 `/health` 与接口 404→200；手机不依赖）。
+4. Linux 微信 `服务器微信登录.bat` 扫码登录，观察 24–72 小时内存与通知覆盖；补掉线健康监控和「服务器→手机即时提醒」前先做双端对照统计。
+5. 按 [路线图](../personal-assistant-roadmap.md) 推进：统一 Room、离线冲突保护、身份/会话上下文/任务关联、提醒时间模型；ASR 评测（Qwen3-ASR 1.7B/0.6B、Qwen3-ForcedAligner、专业词库、低置信复核）；网页 AI 自动化前先人工验证。
+6. 不要 reset 工作区、不要丢弃已有数据；后续发布前确认手机未在录音，并保护应用包与原始记录。
 
 ## 常用命令
 

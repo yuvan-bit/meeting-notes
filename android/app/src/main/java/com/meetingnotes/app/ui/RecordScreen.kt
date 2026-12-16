@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +49,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -139,8 +142,8 @@ fun RecordScreen() {
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 17.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(11.dp),
     ) {
         item {
             Row(
@@ -149,11 +152,8 @@ fun RecordScreen() {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column {
-                    Text(
-                        "录音",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    Text("现场记录 · 01", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+                    Text("录音", style = MaterialTheme.typography.headlineLarge)
                     Text(
                         "声音留在手机，转写交给电脑",
                         style = MaterialTheme.typography.bodySmall,
@@ -165,7 +165,7 @@ fun RecordScreen() {
                     color = MaterialTheme.colorScheme.primaryContainer,
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
@@ -174,11 +174,16 @@ fun RecordScreen() {
                                 .background(Color(0xFF2E9E5B), CircleShape)
                         )
                         Spacer(Modifier.size(6.dp))
-                        Text(
-                            host.ifBlank { "已连接" },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
+                        Column {
+                            Text("工作站", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Text(
+                                host.ifBlank { "已配置" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -187,12 +192,24 @@ fun RecordScreen() {
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                shape = RoundedCornerShape(24.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 15.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(if (recordingState.active) "正在录制" else "新建录音", style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                if (recordingState.active) "音频持续保存在本机" else "标题可以留空，之后仍可在笔记中识别",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        WaveformMark(Modifier.size(width = 78.dp, height = 28.dp), recordingState.active && !recordingState.paused)
+                    }
                     OutlinedTextField(
                         value = title,
                         onValueChange = { title = it.take(80) },
@@ -220,27 +237,33 @@ fun RecordScreen() {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 10.dp),
+                            .padding(top = 2.dp, bottom = 4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(
-                                modifier = Modifier
-                                    .size(124.dp)
-                                    .background(
+                                modifier = Modifier.size(132.dp).background(
+                                    if (recordingState.active) MaterialTheme.colorScheme.errorContainer
+                                    else MaterialTheme.colorScheme.primaryContainer,
+                                    CircleShape,
+                                ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(102.dp).background(
                                         if (recordingState.active) MaterialTheme.colorScheme.error
                                         else MaterialTheme.colorScheme.primary,
                                         CircleShape,
+                                    ).clickable { onMainButton() },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = if (recordingState.active) Icons.Filled.Stop else Icons.Filled.Mic,
+                                        contentDescription = if (recordingState.active) "停止录音" else "开始录音",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(44.dp),
                                     )
-                                    .clickable { onMainButton() },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = if (recordingState.active) Icons.Filled.Stop else Icons.Filled.Mic,
-                                    contentDescription = if (recordingState.active) "停止录音" else "开始录音",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(52.dp),
-                                )
+                                }
                             }
                             Spacer(Modifier.height(12.dp))
                             if (recordingState.active) {
@@ -401,7 +424,8 @@ private fun RecordingCard(recording: LocalRecording, onRetry: () -> Unit) {
     }
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        shape = RoundedCornerShape(18.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -464,5 +488,32 @@ private fun StatusBadge(status: String) {
             color = content,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
         )
+    }
+}
+
+@Composable
+private fun WaveformMark(modifier: Modifier = Modifier, active: Boolean) {
+    val primary = MaterialTheme.colorScheme.primary
+    val accent = MaterialTheme.colorScheme.secondary
+    Canvas(modifier) {
+        val heights = listOf(
+            0.22f, 0.42f, 0.68f, 0.34f, 0.86f, 0.52f, 0.31f, 0.72f, 0.95f, 0.44f,
+            0.64f, 0.29f, 0.78f, 0.48f, 0.32f, 0.62f, 0.88f, 0.38f, 0.57f, 0.25f,
+        )
+        val barWidth = size.width / (heights.size * 1.75f)
+        val gap = (size.width - barWidth * heights.size) / (heights.size - 1)
+        heights.forEachIndexed { index, factor ->
+            val barHeight = size.height * factor
+            drawRoundRect(
+                color = if (index % 5 == 3) {
+                    accent.copy(alpha = if (active) 1f else 0.72f)
+                } else {
+                    primary.copy(alpha = if (active) 1f else 0.7f)
+                },
+                topLeft = Offset(index * (barWidth + gap), (size.height - barHeight) / 2),
+                size = Size(barWidth, barHeight),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 2),
+            )
+        }
     }
 }

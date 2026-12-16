@@ -127,14 +127,14 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                 }
                 Text(
-                    "笔记详情",
+                    "阅读记录",
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
@@ -176,40 +176,56 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
                     val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 32.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 36.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         item {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    TypeBadge(note.contentType)
-                                    if (note.summaryStatus != "ready") Text(if (note.summaryStatus == "pending") "  待总结" else "  仅转写", style = MaterialTheme.typography.labelSmall)
-                                    Spacer(Modifier.size(8.dp))
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = RoundedCornerShape(24.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(20.dp),
+                                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        TypeBadge(note.contentType)
+                                        if (note.summaryStatus != "ready") {
+                                            Spacer(Modifier.size(8.dp))
+                                            Text(
+                                                if (note.summaryStatus == "pending") "待整理" else "仅转写",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            )
+                                        }
+                                        Spacer(Modifier.weight(1f))
+                                        Text(
+                                            formatIsoDate(note.createdAt),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                                        )
+                                    }
                                     Text(
-                                        formatIsoDate(note.createdAt),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        note.topic.ifBlank { note.title.ifBlank { "未命名" } },
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     )
                                     val duration = formatSeconds(note.durationS)
                                     if (duration.isNotBlank()) {
                                         Text(
-                                            " · $duration",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            duration,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
                                         )
                                     }
-                                }
-                                Text(
-                                    note.topic.ifBlank { note.title.ifBlank { "未命名" } },
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                if (note.summary.isNotBlank()) {
-                                    Text(
-                                        note.summary,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    if (note.summary.isNotBlank()) {
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.18f))
+                                        Text(
+                                            note.summary,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -236,7 +252,8 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
                                 colors = CardDefaults.cardColors(
                                     containerColor = MaterialTheme.colorScheme.surface
                                 ),
-                                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                shape = RoundedCornerShape(22.dp),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                             ) {
                                 if (note.minutesMarkdown.isBlank()) {
                                     Text(
@@ -249,7 +266,7 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
                                     AndroidView(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(16.dp),
+                                            .padding(horizontal = 18.dp, vertical = 18.dp),
                                         factory = { ctx ->
                                             TextView(ctx).apply {
                                                 setTextIsSelectable(true)
@@ -271,8 +288,8 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
                         if (note.files.isNotEmpty()) {
                             item {
                                 Text(
-                                    "附件",
-                                    style = MaterialTheme.typography.titleMedium,
+                                    "资料附件",
+                                    style = MaterialTheme.typography.headlineSmall,
                                     modifier = Modifier.padding(top = 4.dp),
                                 )
                             }
@@ -281,7 +298,8 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
                                     colors = CardDefaults.cardColors(
                                         containerColor = MaterialTheme.colorScheme.surface
                                     ),
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                    shape = RoundedCornerShape(18.dp),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                                 ) {
                                     Column {
                                         note.files.forEachIndexed { index, file ->

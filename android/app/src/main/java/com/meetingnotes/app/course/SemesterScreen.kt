@@ -4,8 +4,14 @@ import android.util.AtomicFile
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -67,6 +73,11 @@ internal fun SemesterScreen(onBack: () -> Unit) {
     val term = preview ?: saved
     val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
     var week by remember(term) { mutableIntStateOf(term?.weekAt(today) ?: 1) }
+    var selectedDay by remember(term, today) {
+        val monday = term?.let { LocalDate.parse(it.monday) }
+        val insideTerm = monday != null && today >= monday && today < monday.plusWeeks(term.weeks.toLong())
+        mutableIntStateOf(if (insideTerm) today.dayOfWeek.value - 1 else 0)
+    }
 
     LaunchedEffect(file) {
         withContext(Dispatchers.IO) { runCatching { SemesterFiles.load(file) } }
@@ -131,77 +142,186 @@ internal fun SemesterScreen(onBack: () -> Unit) {
             dismissButton = { TextButton(onClick = { clearing = false }) { Text("取消") } },
         )
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    Column(
+        Modifier.fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = 16.dp),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("返回") }
-            Text(if (preview == null) "学期课表" else "课表预览 · 尚未导入", style = MaterialTheme.typography.titleLarge)
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+            }
+            Column(Modifier.weight(1f)) {
+                Text("学期课表", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    if (term == null) {
+                        "整学期安排 · 本机保存"
+                    } else {
+                        "${term.monday} 开学 · 共 ${term.weeks} 周 · " +
+                            if (preview == null) "本机保存" else "尚未保存"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+            }
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-        if (preview == null) {
-            Text("课表仅保存在本机，按北京时间显示，不会创建闹钟。",
-                style = MaterialTheme.typography.bodySmall)
-            Button(enabled = !busy, onClick = { academic = true }) { Text("导入教务课表") }
-            OutlinedButton(enabled = !busy, onClick = { calendar = true }) { Text("从系统日历读取整学期") }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(enabled = !busy, onClick = { picker.launch(arrayOf("*/*")) }) { Text("导入电脑端 JSON") }
-                if (saved != null) TextButton(enabled = !busy, onClick = { clearing = true }) { Text("清空课表") }
-            }
-        } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Button(enabled = !busy, onClick = { preview?.let { replace(it) } }) {
-                    Text(if (saved == null) "确认导入整学期" else "确认替换原课表")
-                }
-                }
-            Row {
-                if (academicPreview) TextButton(enabled = !busy, onClick = {
-                    academic = true
-                    preview = null
-                    previewSourceNote = ""
-                    academicPreview = false
-                    error = ""
-                }) { Text("返回修改") }
-                TextButton(enabled = !busy, onClick = {
-                    preview = null
-                    previewSourceNote = ""
-                    academicPreview = false
-                    error = ""
-                }) { Text("放弃预览") }
+        if (error.isNotBlank()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Text(
+                    error,
+                    modifier = Modifier.padding(12.dp),
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
-        if (term != null) {
-            if (preview != null) {
-                Text(remember(term) { term.previewNote() }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                if (previewSourceNote.isNotBlank()) Text(previewSourceNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
-            }
-            Text("${term.monday} 开学 · 共 ${term.weeks} 周 · ${term.rows.size} 次课", style = MaterialTheme.typography.bodyMedium)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(enabled = week > 1, onClick = { week-- }) { Text("上周") }
-                Text("第 $week 周", style = MaterialTheme.typography.titleMedium)
-                TextButton(enabled = week < term.weeks, onClick = { week++ }) { Text("下周") }
-            }
-            key(term, week) {
-                val days = remember { term.rows.filter { it.week == week }.groupBy { it.date } }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
-                    if (days.isEmpty()) item { Text("本周没有课程") }
-                    days.forEach { (date, lessons) ->
-                        item {
-                            val day = LocalDate.parse(date)
-                            val weekday = "一二三四五六日"[day.dayOfWeek.value - 1]
-                            Text("$date　周$weekday" + if (day == today) " · 今天" else "", color = MaterialTheme.colorScheme.primary)
-                        }
-                        items(lessons) { lesson ->
-                            Card(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(14.dp)) {
-                                    Text("${lesson.start}–${lesson.end}　${lesson.title}", style = MaterialTheme.typography.titleMedium)
-                                    val place = listOf(lesson.location, lesson.teacher).filter { it.isNotBlank() }.joinToString(" · ")
-                                    if (place.isNotEmpty()) Text(place, style = MaterialTheme.typography.bodyMedium)
-                                }
-                            }
+
+        if (term == null) {
+            EmptySemesterState(
+                enabled = !busy,
+                onAcademic = { academic = true },
+                onCalendar = { calendar = true },
+                onFile = { picker.launch(arrayOf("*/*")) },
+            )
+        } else {
+            if (preview == null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilledTonalButton(
+                        modifier = Modifier.weight(1.25f),
+                        enabled = !busy,
+                        onClick = { academic = true },
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("导入课表", maxLines = 1)
+                    }
+                    TextButton(
+                        modifier = Modifier.weight(1f),
+                        enabled = !busy,
+                        onClick = { calendar = true },
+                    ) { Text("系统日历", maxLines = 1) }
+                    TextButton(
+                        modifier = Modifier.weight(1f),
+                        enabled = !busy,
+                        onClick = { picker.launch(arrayOf("*/*")) },
+                    ) { Text("JSON 文件", maxLines = 1) }
+                    if (saved != null) {
+                        IconButton(enabled = !busy, onClick = { clearing = true }) {
+                            Icon(Icons.Filled.DeleteOutline, contentDescription = "清空课表")
                         }
                     }
                 }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                            Text(
+                                remember(term) { term.previewNote() },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            )
+                            if (previewSourceNote.isNotBlank()) {
+                                Text(
+                                    previewSourceNote,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                )
+                            }
+                        }
+                    }
+                    Button(
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !busy,
+                        onClick = { preview?.let { replace(it) } },
+                    ) {
+                        Text(if (saved == null) "确认导入整学期" else "确认替换原课表")
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (academicPreview) TextButton(enabled = !busy, onClick = {
+                            academic = true
+                            preview = null
+                            previewSourceNote = ""
+                            academicPreview = false
+                            error = ""
+                        }) { Text("返回修改") }
+                        TextButton(enabled = !busy, onClick = {
+                            preview = null
+                            previewSourceNote = ""
+                            academicPreview = false
+                            error = ""
+                        }) { Text("放弃预览") }
+                    }
+                }
             }
+            SemesterWeekView(
+                term = term,
+                week = week,
+                selectedDay = selectedDay,
+                today = today,
+                modifier = Modifier.weight(1f).padding(top = 8.dp, bottom = 8.dp),
+                onWeekChange = { amount -> week = (week + amount).coerceIn(1, term.weeks) },
+                onDayChange = { selectedDay = it },
+            )
         }
+    }
+}
+
+@Composable
+private fun EmptySemesterState(
+    enabled: Boolean,
+    onAcademic: () -> Unit,
+    onCalendar: () -> Unit,
+    onFile: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(bottom = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape) {
+            Icon(
+                Icons.Filled.CalendarMonth,
+                contentDescription = null,
+                modifier = Modifier.padding(20.dp).size(38.dp),
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+        }
+        Spacer(Modifier.height(18.dp))
+        Text("一张课表，安排一整个学期", style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "从教务网页、课表截图或文件导入。\n确认前可以逐项检查和修改。",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(22.dp))
+        FilledTonalButton(enabled = enabled, onClick = onAcademic) {
+            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("导入教务课表")
+        }
+        TextButton(enabled = enabled, onClick = onCalendar) { Text("从系统日历读取") }
+        TextButton(enabled = enabled, onClick = onFile) { Text("导入电脑端 JSON") }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "仅保存在本机 · 不会创建闹钟",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
