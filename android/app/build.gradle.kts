@@ -34,8 +34,8 @@ android {
         applicationId = "com.meetingnotes.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "0.4.6"
+        versionCode = 17
+        versionName = "0.4.7"
         buildConfigField(
             "boolean",
             "COURSE_UI_PREVIEW",

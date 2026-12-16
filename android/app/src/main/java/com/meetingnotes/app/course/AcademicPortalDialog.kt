@@ -174,6 +174,20 @@ internal fun academicPortalHost(url: String?): String? {
     }
 }
 
+/**
+ * Chromium WebViews request a page's favicon automatically. The school CAS
+ * site has no /favicon.ico and answers 404, which must not be shown as a
+ * failure of the embedded login page. Source maps and touch icons are
+ * similarly optional. Documents, frames, scripts and styles still report.
+ */
+internal fun isIgnorableLoginResource(url: String?): Boolean {
+    val path = url?.let { runCatching { URI(it).path }.getOrNull() }?.lowercase().orEmpty()
+    if (path.isEmpty()) return false
+    val name = path.substringAfterLast('/')
+    return name == "favicon.ico" || name == "favicon.png" || name == "favicon.svg" ||
+        name.startsWith("apple-touch-icon") || name.endsWith(".map")
+}
+
 @Serializable
 private data class PortalSnapshot(
     val cells: List<List<String>>,
@@ -390,7 +404,7 @@ internal fun AcademicPortalDialog(onClose: () -> Unit, onTable: (String, String)
                                     if (request.isForMainFrame) {
                                         loading = false
                                         error = "教务页面加载失败，请检查网络后刷新，或关闭页面改用截图导入。"
-                                    } else if (host == CAS_HOST) {
+                                    } else if (host == CAS_HOST && !isIgnorableLoginResource(request.url.toString())) {
                                         qrFrameIssue = "嵌入登录页面资源加载失败（网络错误 ${webError.errorCode}），可能影响二维码显示。"
                                     }
                                 }
@@ -403,7 +417,7 @@ internal fun AcademicPortalDialog(onClose: () -> Unit, onTable: (String, String)
                                     if (request.isForMainFrame) {
                                         loading = false
                                         error = "学校网页返回 HTTP ${response.statusCode}。可刷新重试，或关闭页面改用截图导入。"
-                                    } else if (host == CAS_HOST) {
+                                    } else if (host == CAS_HOST && !isIgnorableLoginResource(request.url.toString())) {
                                         qrFrameIssue = "嵌入登录页面资源返回 HTTP ${response.statusCode}，可能影响二维码显示。"
                                     }
                                 }
