@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ServerEndpointTest {
-    private val publicEndpoint = "https://8.148.8.55/meeting"
+    private val publicEndpoint = "https://lingxuapp.asia/meeting"
     private val legacyHost = "meeting-server.taile31a22.ts.net"
 
     @Test fun routesOnlyTheKnownHttpsOriginToTheConfiguredPublicDeployment() {
@@ -52,7 +52,7 @@ class ServerEndpointTest {
             " https://$legacyHost",
             "https://$legacyHost/ ",
             publicEndpoint,
-            "https://8.148.8.55/another",
+            "https://lingxuapp.asia/another",
         ).forEach { stored ->
             assertEquals(stored, stored, ServerEndpoint.resolve(stored, publicEndpoint))
         }
@@ -62,16 +62,16 @@ class ServerEndpointTest {
         listOf(
             "",
             "https://another.invalid/meeting",
-            "http://8.148.8.55/meeting",
-            "https://8.148.8.55",
-            "https://8.148.8.55/another",
-            "https://8.148.8.55/meeting/",
-            "https://8.148.8.55:443/meeting",
-            "https://8.148.8.55/meeting?next=other",
-            "https://8.148.8.55/meeting#other",
-            "https://user@8.148.8.55/meeting",
-            "https://8.148.8.55/%6deeting",
-            "https://8.148.8.55.evil.invalid/meeting",
+            "http://lingxuapp.asia/meeting",
+            "https://lingxuapp.asia",
+            "https://lingxuapp.asia/other",
+            "https://lingxuapp.asia/meeting/",
+            "https://lingxuapp.asia:443/meeting",
+            "https://lingxuapp.asia/meeting?next=other",
+            "https://lingxuapp.asia/meeting#other",
+            "https://user@lingxuapp.asia/meeting",
+            "https://lingxuapp.asia/%6deeting",
+            "https://lingxuapp.asia.evil.invalid/meeting",
         ).forEach { configured ->
             val stored = "https://$legacyHost/"
             assertEquals(configured, stored, ServerEndpoint.resolve(stored, configured))

@@ -21,7 +21,7 @@ import javax.net.ssl.SSLException
 /** Interceptors terminate every synthetic request before DNS or network I/O. */
 class LegacyEndpointRoutingTest {
     private val legacy = "https://meeting-server.taile31a22.ts.net"
-    private val publicEndpoint = "https://8.148.8.55/meeting"
+    private val publicEndpoint = "https://lingxuapp.asia/meeting"
     private val prefs = MemoryPreferences()
     private val settings = restartSettings()
     private val requests = mutableListOf<Request>()
@@ -43,7 +43,7 @@ class LegacyEndpointRoutingTest {
     private fun assertRoute(path: String, authenticated: Boolean = true) {
         val request = requests.last()
         assertEquals("https", request.url.scheme)
-        assertEquals("8.148.8.55", request.url.host)
+        assertEquals("lingxuapp.asia", request.url.host)
         assertEquals(443, request.url.port)
         assertEquals("/meeting$path", request.url.encodedPath)
         assertEquals(if (authenticated) "Bearer synthetic-token" else null, request.header("Authorization"))
