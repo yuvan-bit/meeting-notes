@@ -71,6 +71,7 @@ internal fun SemesterScreen(onBack: (() -> Unit)? = null) {
     var metadataView by remember { mutableStateOf<SemesterLocalView?>(null) }
     var editPeriods by remember { mutableStateOf(false) }
     var creatingCourse by remember { mutableStateOf(false) }
+    var exportRequest by remember { mutableStateOf<TimetableExportRequest?>(null) }
     var showRecognitionNote by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val canSave = !busy && writeReady && localView != null
@@ -174,6 +175,13 @@ internal fun SemesterScreen(onBack: (() -> Unit)? = null) {
             editPeriods = false
         }
     }
+    exportRequest?.let { request ->
+        TimetableExportDialog(
+            request = request,
+            today = today,
+            onClose = { exportRequest = null },
+        )
+    }
     if (creatingCourse) {
         CourseCreateDialog(
             existing = saved,
@@ -251,6 +259,15 @@ internal fun SemesterScreen(onBack: (() -> Unit)? = null) {
             onPeriods = { if (saved != null) editPeriods = true },
             onTermInfo = { showTermInfo = true },
             onCreateCourse = { creatingCourse = true },
+            onExportWeek = { week ->
+                term?.let { active ->
+                    exportRequest = TimetableExportRequest(
+                        term = active,
+                        week = week,
+                        title = localView?.snapshot?.title ?: SemesterLocalStore.DEFAULT_TITLE,
+                    )
+                }
+            },
             onClear = { clearing = true },
             onSave = { preview?.let(::replace) },
             replaceExisting = saved != null,
@@ -462,6 +479,13 @@ internal fun SemesterScreen(onBack: (() -> Unit)? = null) {
                     modifier = Modifier.weight(1f).padding(bottom = 8.dp),
                     onWeekChange = { amount -> week = (week + amount).coerceIn(1, term.weeks) },
                     onDayChange = { selectedDay = it },
+                    onExportWeek = { activeWeek ->
+                        exportRequest = TimetableExportRequest(
+                            term = term,
+                            week = activeWeek,
+                            title = localView?.snapshot?.title ?: SemesterLocalStore.DEFAULT_TITLE,
+                        )
+                    },
                     timezone = ZoneId.of(displayTimezone),
                 )
             }

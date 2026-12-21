@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.NavigateBefore
 import androidx.compose.material.icons.filled.NavigateNext
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -61,6 +62,7 @@ internal fun CutawaySemesterView(
     onPeriods: () -> Unit,
     onTermInfo: () -> Unit,
     onCreateCourse: () -> Unit,
+    onExportWeek: (Int) -> Unit = {},
     onClear: () -> Unit,
     onSave: () -> Unit,
     replaceExisting: Boolean,
@@ -93,6 +95,9 @@ internal fun CutawaySemesterView(
             }
             CutawayCaption("04 / 课表", Modifier.weight(1f))
             if (semester != null && preview == null) {
+                IconButton(onClick = { onExportWeek(week) }, enabled = !busy) {
+                    Icon(Icons.Filled.Share, "导出当周课表")
+                }
                 IconButton(onClick = onImportAcademic, enabled = canSave) {
                     Icon(Icons.Filled.Add, "导入课表")
                 }
@@ -124,6 +129,9 @@ internal fun CutawaySemesterView(
                             onClick = { showManage = false; onPeriods() })
                         DropdownMenuItem(text = { Text("学期信息") }, enabled = !busy,
                             onClick = { showManage = false; onTermInfo() })
+                        DropdownMenuItem(text = { Text("导出当周课表") }, enabled = !busy,
+                            leadingIcon = { Icon(Icons.Filled.Share, null) },
+                            onClick = { showManage = false; onExportWeek(week) })
                         DropdownMenuItem(text = { Text("清空本机课表", color = MaterialTheme.colorScheme.error) },
                             enabled = canSave,
                             leadingIcon = { Icon(Icons.Filled.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) },

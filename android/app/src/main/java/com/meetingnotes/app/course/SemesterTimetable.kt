@@ -70,6 +70,7 @@ internal fun SemesterWeekView(
     onDayChange: (Int) -> Unit,
     previewScenario: String = "",
     timezone: ZoneId = campusZone,
+    onExportWeek: (Int) -> Unit = {},
 ) {
     val days = remember(term, week) { term.daysForWeek(week) }
     val grid = remember(term) { buildPeriodTimetable(term) }
@@ -93,7 +94,7 @@ internal fun SemesterWeekView(
     } }
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        WeekControl(term, week, days, today, { weekPicker = true }, onWeekChange)
+        WeekControl(term, week, days, today, { weekPicker = true }, onWeekChange, onExport = { onExportWeek(week) })
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant) {
                 Row(Modifier.padding(3.dp)) {
@@ -183,7 +184,7 @@ internal fun SemesterWeekView(
 
 @Composable
 private fun WeekControl(term: Semester, week: Int, days: List<SemesterDay>, today: LocalDate,
-                        onPick: () -> Unit, onWeekChange: (Int) -> Unit) {
+                        onPick: () -> Unit, onWeekChange: (Int) -> Unit, onExport: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val currentWeek = term.weekContaining(today)
     Surface(shape = AdaptiveShape(RoundedCornerShape(topStart = 24.dp, topEnd = 8.dp, bottomStart = 8.dp, bottomEnd = 24.dp)),
@@ -204,6 +205,9 @@ private fun WeekControl(term: Semester, week: Int, days: List<SemesterDay>, toda
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onExport, modifier = Modifier.size(44.dp)) {
+                        Icon(Icons.Filled.Share, "导出当周课表", tint = scheme.onPrimary)
+                    }
                     IconButton(onClick = { onWeekChange(-1) }, enabled = week > 1, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Filled.ChevronLeft, "上一周", tint = scheme.onPrimary.copy(alpha = if (week > 1) 1f else .3f))
                     }

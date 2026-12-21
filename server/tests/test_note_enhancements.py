@@ -155,6 +155,48 @@ def test_ai_highlights_do_not_revive_deletions_and_results_are_idempotent(client
     assert not client.get(path + "/enhancements", headers=headers).json()["highlights"]
 
 
+def test_ai_highlight_refresh_replaces_ai_and_keeps_manual_highlights(client, note_setup):
+    path, headers, _, revision, _ = note_setup
+    provider = SyntheticAi()
+    client.app.state.note_ai_provider = provider
+    payload = {"revision": revision}
+    assert client.post(path + "/highlights/generate", json=payload, headers=headers).json()["state"] == "succeeded"
+    manual_quote = "矩形的面积等于长乘宽。"
+    start = TEXT.index(manual_quote)
+    manual = client.post(path + "/highlights", headers=headers, json={
+        "revision": revision, "start": start, "end": start + len(manual_quote), "quote": manual_quote,
+    }).json()
+    assert manual["source"] == "manual"
+    short_quote = "勾股定理说明直角三角形"
+
+    class ShortAi(SyntheticAi):
+        def highlights(self, text):
+            self.highlight_calls += 1
+            return [{"quote": short_quote}, {"quote": "矩" * 81}]
+
+    short = ShortAi()
+    client.app.state.note_ai_provider = short
+    result = client.post(path + "/highlights/generate?refresh=true", json=payload, headers=headers)
+    assert result.status_code == 200 and result.json()["state"] == "succeeded"
+    quotes = {h["quote"] for h in client.get(path + "/enhancements", headers=headers).json()["highlights"]}
+    assert quotes == {short_quote, manual_quote}
+
+
+def test_ai_highlight_ranges_drop_long_and_overlapping_candidates():
+    from server.routers.note_enhancements import _ai_highlight_ranges
+    long_quote = "长" * 81
+    chunk = long_quote + "核心术语。另一要点。"
+    ranges = _ai_highlight_ranges(chunk, [
+        {"quote": long_quote},
+        {"quote": "核心术语"},
+        {"quote": "核心术语"},
+        {"quote": "短"},
+    ], 0)
+    assert [chunk[start:end] for start, end in ranges] == ["核心术语"]
+    with pytest.raises(ValueError):
+        _ai_highlight_ranges(chunk, [{"quote": "核心术语"}] * 13, 0)
+
+
 def test_ai_unknown_generation_does_not_resubmit_after_restart(client, note_setup):
     path, headers, _, revision, _ = note_setup
     class BrokenAi(SyntheticAi):

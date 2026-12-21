@@ -105,6 +105,13 @@ data class NoteAiAskTarget(
     val revision: String,
 )
 
+private data class AskExchange(
+    val question: String,
+    val answer: String,
+    val state: String,
+    val citations: List<String>,
+)
+
 /**
  * Screen-level AI question overlay: stays alive outside the lazy note list, keeps the
  * question visible while streaming, and renders Markdown with copyable code blocks.
@@ -158,6 +165,23 @@ fun NoteAiAskOverlay(
     var question by remember(stateKey) {
         mutableStateOf(if (draft.answer == null) draft.question else "")
     }
+    val initialDraft = initial.getOrNull()?.first
+    var exchanges by remember(stateKey) {
+        mutableStateOf(
+            initialDraft?.takeIf {
+                it.highlightId == target.highlightId && it.revision == target.revision &&
+                    it.answer != null && it.question.isNotBlank()
+            }?.let {
+                listOf(AskExchange(
+                    question = it.question,
+                    answer = it.answer?.answer.orEmpty(),
+                    state = it.answer?.state.orEmpty(),
+                    citations = it.answer?.citations.orEmpty(),
+                ))
+            }.orEmpty()
+        )
+    }
+    var historyGeneration by remember(stateKey) { mutableStateOf(0) }
     var submittedQuestion by remember(stateKey) { mutableStateOf("") }
     var streamingText by remember(stateKey) { mutableStateOf("") }
     var busy by remember(stateKey) { mutableStateOf(false) }
@@ -200,29 +224,32 @@ fun NoteAiAskOverlay(
         }
     }
 
+    LaunchedEffect(owner, note.jobId, target.highlightId, target.revision, transport, historyGeneration) {
+        val active = transport ?: return@LaunchedEffect
+        try {
+            val page = active.loadQuestionHistory(note.jobId, target.highlightId, limit = 20)
+            if (page.items.any { it.highlightId != target.highlightId }) return@LaunchedEffect
+            val loaded = page.items
+                .filter { it.answer.isNotBlank() }
+                .reversed()
+                .map { AskExchange(it.question, it.answer, it.state, it.citations) }
+            if (loaded.isNotEmpty()) exchanges = loaded
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Offline or history unavailable: keep the local draft answer and current thread.
+        }
+    }
+
     LaunchedEffect(scrollState) {
         snapshotFlow { scrollState.isScrollInProgress to scrollState.value }.collect { (scrolling, value) ->
             if (scrolling) autoFollow = value >= scrollState.maxValue - 96
         }
     }
 
-    val activeAnswer = draft.answer?.takeIf {
-        draft.highlightId == target.highlightId && draft.revision == target.revision && !busy && streamingText.isBlank()
-    }
-    val displayText = when {
-        busy || streamingText.isNotBlank() -> streamingText
-        else -> activeAnswer?.answer.orEmpty()
-    }
-    val shownQuestion = when {
-        submittedQuestion.isNotBlank() -> submittedQuestion
-        draft.highlightId == target.highlightId && draft.answer != null -> draft.question
-        else -> ""
-    }
-    val stateNote = activeAnswer?.let { answerStateMessage(it.state) }.orEmpty()
-    val hasExchange = shownQuestion.isNotBlank() || displayText.isNotBlank() || busy ||
-        streamingText.isNotBlank() || activeAnswer?.state?.takeIf { it != "succeeded" } != null
+    val hasThread = exchanges.isNotEmpty() || busy || streamingText.isNotBlank() || submittedQuestion.isNotBlank()
 
-    LaunchedEffect(displayText.length, shownQuestion, stateNote) {
+    LaunchedEffect(exchanges.size, streamingText.length, submittedQuestion, error) {
         if (!autoFollow) return@LaunchedEffect
         repeat(2) {
             withFrameNanos { }
@@ -284,8 +311,15 @@ fun NoteAiAskOverlay(
                     runCatching { active.withCurrentSession { NoteEnhancementFiles.saveDraft(dir, finalDraft) } }.isSuccess
                 }
                 draft = finalDraft
+                exchanges = exchanges + AskExchange(
+                    question = prepared.question,
+                    answer = result.answer,
+                    state = result.state,
+                    citations = result.citations,
+                )
                 streamingText = ""
                 submittedQuestion = ""
+                historyGeneration += 1
                 onAnswerSettled()
                 if (!finalSaved) error = "回答已生成，但本地草稿未能保存；可稍后刷新历史查看。"
             } catch (e: CancellationException) {
@@ -437,36 +471,27 @@ fun NoteAiAskOverlay(
                         }
                     }
 
-                    if (hasExchange) {
+                    if (hasThread) {
                         Column(
                             Modifier
                                 .fillMaxWidth()
                                 .weight(1f, fill = false)
                                 .verticalScroll(scrollState)
                                 .padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            if (shownQuestion.isNotBlank()) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                    Surface(
-                                        shape = AdaptiveShape(
-                                            RoundedCornerShape(
-                                                topStart = 20.dp,
-                                                topEnd = 20.dp,
-                                                bottomStart = 20.dp,
-                                                bottomEnd = 6.dp,
-                                            )
-                                        ),
-                                        color = MaterialTheme.colorScheme.primary,
-                                    ) {
-                                        Text(
-                                            shownQuestion,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onPrimary,
-                                        )
-                                    }
-                                }
+                            exchanges.forEach { exchange ->
+                                QuestionBubble(exchange.question)
+                                AnswerContent(
+                                    text = exchange.answer,
+                                    stateNote = if (exchange.state == "succeeded") "" else answerStateMessage(exchange.state),
+                                    streaming = false,
+                                    citations = exchange.citations,
+                                )
+                            }
+
+                            if (submittedQuestion.isNotBlank()) {
+                                QuestionBubble(submittedQuestion)
                             }
 
                             if (busy && streamingText.isBlank()) {
@@ -482,12 +507,12 @@ fun NoteAiAskOverlay(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                            } else if (displayText.isNotBlank() || stateNote.isNotBlank()) {
+                            } else if (streamingText.isNotBlank()) {
                                 AnswerContent(
-                                    text = displayText,
-                                    stateNote = stateNote,
+                                    text = streamingText,
+                                    stateNote = "",
                                     streaming = busy,
-                                    citations = if (busy) emptyList() else activeAnswer?.citations.orEmpty(),
+                                    citations = emptyList(),
                                 )
                             }
                         }
@@ -568,7 +593,7 @@ fun NoteAiAskOverlay(
                                         Box {
                                             if (question.isEmpty()) {
                                                 Text(
-                                                    "输入你的问题…",
+                                                    if (exchanges.isNotEmpty() || busy) "继续追问…" else "输入你的问题…",
                                                     style = MaterialTheme.typography.bodyLarge,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                                                 )
@@ -628,6 +653,30 @@ fun NoteAiAskOverlay(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun QuestionBubble(question: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Surface(
+            shape = AdaptiveShape(
+                RoundedCornerShape(
+                    topStart = 20.dp,
+                    topEnd = 20.dp,
+                    bottomStart = 20.dp,
+                    bottomEnd = 6.dp,
+                )
+            ),
+            color = MaterialTheme.colorScheme.primary,
+        ) {
+            Text(
+                question,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onPrimary,
+            )
         }
     }
 }
@@ -752,6 +801,7 @@ private fun MarkdownProse(
     codeBackground: Int,
 ) {
     val context = LocalContext.current
+    val normalized = remember(markdown) { NoteAnswerMarkdown.normalizeEmphasis(markdown) }
     val markwon = remember(context, linkColor, codeBackground, textColor) {
         Markwon.builder(context)
             .usePlugin(TablePlugin.create(context))
@@ -779,12 +829,12 @@ private fun MarkdownProse(
             }
         },
         update = { view ->
-            val renderKey = "${System.identityHashCode(markwon)}:$textColor:$linkColor:$markdown"
+            val renderKey = "${System.identityHashCode(markwon)}:$textColor:$linkColor:$normalized"
             view.setTextColor(textColor)
             view.setLinkTextColor(linkColor)
             if (view.tag != renderKey) {
                 view.tag = renderKey
-                markwon.setMarkdown(view, markdown)
+                markwon.setMarkdown(view, normalized)
             }
         },
     )

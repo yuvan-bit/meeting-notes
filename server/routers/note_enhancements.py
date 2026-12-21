@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from ..config import Settings
 from ..controlled_images import MAX_IMAGE_BYTES, get_image, router as image_router, serialize_image, store_image
 from ..deps import get_db, get_settings, require_device
-from ..note_enhancements import answer_in_scope, bounded_context, current_note, question_in_scope, question_is_safe, require_revision, serialize_highlight, insert_highlight
+from ..note_enhancements import answer_in_scope, bounded_context, current_note, highlight_id, question_in_scope, question_is_safe, require_revision, serialize_highlight, insert_highlight
 from ..utils import iso, new_id
 
 router = APIRouter(tags=["note-enhancements"])
@@ -95,8 +95,28 @@ def delete_highlight(job_id: str, highlight_id: str, device: dict = Depends(requ
     return {"deleted": True}
 
 
+def _ai_highlight_ranges(chunk: str, proposals: object, offset: int) -> list[tuple[int, int]]:
+    """Accept only short, verbatim, non-overlapping quotes from the bounded model output."""
+    if not isinstance(proposals, list) or len(proposals) > 12:
+        raise ValueError()
+    result: list[tuple[int, int]] = []
+    for proposal in proposals:
+        quote = proposal.get("quote") if isinstance(proposal, dict) else None
+        if not isinstance(quote, str) or not 4 <= len(quote) <= 80:
+            continue
+        at = chunk.find(quote)
+        if at < 0 or chunk.find(quote, at+1) >= 0:
+            continue
+        start, end = offset + at, offset + at + len(quote)
+        if any(not (end <= existing_start or start >= existing_end) for existing_start, existing_end in result):
+            continue
+        result.append((start, end))
+    return result
+
+
 @router.post("/notes/{job_id}/highlights/generate")
-def generate_highlights(job_id: str, payload: RevisionRequest, request: Request, device: dict = Depends(require_device),
+def generate_highlights(job_id: str, payload: RevisionRequest, request: Request, refresh: bool = False,
+                        device: dict = Depends(require_device),
                         db: sqlite3.Connection = Depends(get_db), settings: Settings = Depends(get_settings)):
     note, text, revision = current_note(db, settings, device["user_id"], job_id)
     require_revision(revision, payload.revision)
@@ -107,6 +127,62 @@ def generate_highlights(job_id: str, payload: RevisionRequest, request: Request,
     chunks = [(offset, text[offset:offset+7000]) for offset in range(0, len(text), 6500)]
     if len(chunks) > 80:
         raise HTTPException(413, "笔记过长，自动识别请按章节进行")
+    if refresh:
+        # Explicit user refresh: run all chunks first, then replace only AI highlights
+        # atomically. Manual highlights and previously user-deleted quotes are preserved.
+        all_ranges: list[tuple[int, int]] = []
+        for offset, chunk in chunks:
+            try:
+                proposals = provider.highlights(chunk)
+                ranges = _ai_highlight_ranges(chunk, proposals, offset)
+            except Exception:
+                return {"state": "uncertain", "message": "识别结果尚不确定，原有知识点已保留，请稍后再试"}
+            for start, end in ranges:
+                if any(not (end <= existing_start or start >= existing_end) for existing_start, existing_end in all_ranges):
+                    continue
+                all_ranges.append((start, end))
+        owner = device["user_id"]
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            _, _, latest = current_note(db, settings, owner, job_id)
+            require_revision(latest, revision)
+            existing = db.execute(
+                "SELECT * FROM note_highlights WHERE user_id=? AND note_id=? AND revision=?",
+                (owner, note["id"], revision),
+            ).fetchall()
+            by_id = {row["id"]: row for row in existing}
+            kept: set[str] = set()
+            for start, end in all_ranges:
+                identifier = highlight_id(owner, note["id"], revision, start, end)
+                row = by_id.get(identifier)
+                if row is not None:
+                    if row["deleted_at"] is None:
+                        kept.add(identifier)
+                    continue
+                inserted = insert_highlight(db, owner, note["id"], revision, text, start, end, "ai")
+                if inserted is not None and inserted["deleted_at"] is None:
+                    kept.add(inserted["id"])
+            deleted_at = iso()
+            for row in existing:
+                if row["source"] == "ai" and row["deleted_at"] is None and row["id"] not in kept:
+                    db.execute(
+                        "UPDATE note_highlights SET deleted_at=? WHERE id=? AND user_id=?",
+                        (deleted_at, row["id"], owner),
+                    )
+            for index in range(len(chunks)):
+                kind = f"highlights:{index}"
+                prior = db.execute(
+                    "SELECT id FROM note_ai_runs WHERE user_id=? AND note_id=? AND revision=? AND kind=?",
+                    (owner, note["id"], revision, kind),
+                ).fetchone()
+                if prior:
+                    db.execute("UPDATE note_ai_runs SET state='succeeded' WHERE id=?", (prior["id"],))
+                else:
+                    db.execute(
+                        "INSERT INTO note_ai_runs(id,user_id,note_id,revision,kind,state,created_at) VALUES(?,?,?,?,?,'succeeded',?)",
+                        (new_id("nai"), owner, note["id"], revision, kind, iso()),
+                    )
+        return {"state": "succeeded"}
     for index, (offset, chunk) in enumerate(chunks):
         kind = f"highlights:{index}"
         with db:
@@ -122,17 +198,7 @@ def generate_highlights(job_id: str, payload: RevisionRequest, request: Request,
                        (run_id, device["user_id"], note["id"], revision, kind, iso()))
         try:
             proposals = provider.highlights(chunk)
-            if not isinstance(proposals, list) or len(proposals) > 12:
-                raise ValueError()
-            ranges = []
-            for proposal in proposals:
-                quote = proposal.get("quote") if isinstance(proposal, dict) else None
-                if not isinstance(quote, str) or not 8 <= len(quote) <= 240:
-                    continue
-                at = chunk.find(quote)
-                if at < 0 or chunk.find(quote, at+1) >= 0:
-                    continue
-                ranges.append((offset+at, offset+at+len(quote)))
+            ranges = _ai_highlight_ranges(chunk, proposals, offset)
         except Exception:
             with db:
                 db.execute("UPDATE note_ai_runs SET state='uncertain' WHERE id=?", (run_id,))

@@ -106,10 +106,14 @@ def serialize_highlight(row: sqlite3.Row, revision: str) -> dict:
             "stale": row["revision"] != revision, "deleted": row["deleted_at"] is not None}
 
 
+def highlight_id(owner: str, note_id: str, revision: str, start: int, end: int) -> str:
+    return "hl_" + hashlib.sha256(f"{owner}:{note_id}:{revision}:{start}:{end}".encode()).hexdigest()[:32]
+
+
 def insert_highlight(db, owner, note_id, revision, text, start, end, source):
     if not (0 <= start < end <= len(text)) or end - start > 500:
         raise HTTPException(422, "选区无效或超过 500 字")
-    identifier = "hl_" + hashlib.sha256(f"{owner}:{note_id}:{revision}:{start}:{end}".encode()).hexdigest()[:32]
+    identifier = highlight_id(owner, note_id, revision, start, end)
     db.execute(
         "INSERT INTO note_highlights(id,user_id,note_id,revision,start_offset,end_offset,quote,prefix,suffix,source,created_at) "
         "VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,note_id,revision,start_offset,end_offset) DO NOTHING",

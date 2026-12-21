@@ -83,6 +83,19 @@ class NoteEnhancementTransport internal constructor(private val settings: Settin
         request("POST", listOf("notes", jobId, "highlights", "generate"), buildJsonObject { put("revision", revision) }.toString().toByteArray())
     }
 
+    suspend fun refreshHighlights(jobId: String, revision: String) {
+        val raw = request(
+            "POST",
+            listOf("notes", jobId, "highlights", "generate"),
+            buildJsonObject { put("revision", revision) }.toString().toByteArray(),
+            query = mapOf("refresh" to "true"),
+        ).decodeToString()
+        val state = runCatching {
+            json.parseToJsonElement(raw).jsonObject["state"]?.jsonPrimitive?.contentOrNull
+        }.getOrNull()
+        if (state != "succeeded") throw IOException("识别结果尚不确定，原有知识点已保留，请稍后再试")
+    }
+
     suspend fun add(jobId: String, revision: String, raw: String, startUtf16: Int, endUtf16: Int): NoteHighlight =
         json.decodeFromString(request("POST", listOf("notes", jobId, "highlights"), buildJsonObject {
             put("revision", revision); put("start", noteCodePointOffset(raw, startUtf16));

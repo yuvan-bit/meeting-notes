@@ -140,3 +140,10 @@
 - 更新提示：移除 `AppRoot` 顶部横幅（“更新”只跳设置，设置页点击无反应），新增 `ui/AppUpdateDialog.kt` 在进入主页面（含设置）时自动弹出；弹出框内直接“立即更新”下载并显示进度，完成后变“安装更新”，权限/错误提示在框内，下载中禁关；控制器增加 `startDownload()`（应用级协程，不随页面取消）并在 `ON_RESUME` 重新检查更新；设置页下载按钮改用 `startDownload()`。
 - 问 AI 409：旧草稿保存了上一次 `uncertain` 请求的 `requestId`，0.4.20 同问题复用导致服务端固定 409。修复为每次发送新 UUID，仅本次弹窗内的不确定网络错误（状态 0/502）才允许重试复用该 id；复用 id 遇 409 时清除标记并提示再点一次，下一次用新 id。已用服务端真实高亮/“举个例子”验证 `ResponsesNoteAi` 当前返回 197 字 Markdown 答案，网关可用。
 - Release **0.4.21 / code31 / arm64**，32,946,420 bytes，SHA-256 `9b5ec886751868cbabee854cd0fa024d2bd24391040bb76b8a8fdedeaecb5909`，已发布；本机公网下载逐字节一致；旧 code30 备份 `/var/backups/meeting-notes/apk-code30-before-updatefix-20261221`；JVM 755 项 0 失败 0 错误 7 跳过；未改服务端。详情见 `HANDOFF_2026-12-20.md` §28。
+
+## 2026-12-21 答疑保留、中文 Markdown、精炼高亮与课表导出（0.4.22）
+
+- 高亮答疑：弹窗改为按高亮点展示多轮 `AskExchange` 线程，本地草稿立即显示最近一轮，随后读取服务器 `loadQuestionHistory`（最多 20 条有答案记录）补齐历史；发送成功后追加并刷新历史；关闭重开保留回答，可继续追问；离线保留草稿最近一轮。新增 `normalizeEmphasis` 修复中文标点相邻 `**` 不解析（`**解释：**有` 自动补空格，行内代码除外），Android JVM 全量 757 项 0 失败 0 错误 7 跳过。
+- 高亮精炼：服务端提示改为最多 10 个短术语/关键短句（目标 4–48 字、上限 80 字符），`_ai_highlight_ranges` 校验 4..80、逐字唯一、拒绝重叠；新增 `?refresh=true` 原子替换 AI 高亮并保留手动高亮/用户删除项与历史；客户端知识点面板新增“重新识别”按钮。服务端候选 `20261221-hlift` 已激活（备份 `release-20261221-hlift`），公网健康 200；新增 2 项测试与 7 项相关测试通过（全文件另有 1 项 Windows safe-delete 环境失败，与改动无关）。
+- 课表导出：`WeeklyTimetableExport.kt` Canvas/Bitmap 生成当周图片（5 列或周末有课 7 列，含周次/日期/今天/课程时间地点教师/页脚），`TimetableExportDialog.kt` 预览、系统分享（FileProvider cache）、保存到 `Pictures/Lingxu`（Android 10+ MediaStore）；标准周览 WeekControl 分享图标与剖象课表图标/菜单入口。
+- Release **0.4.22 / code32 / arm64**，32,970,484 bytes，SHA-256 `9f51738f5b577d5a01eb2db790b1a0c86a3e7c1cb85d8b6f8d906e77d3854634`，已发布且公网下载一致；旧 code31 备份 `/var/backups/meeting-notes/apk-code31-before-qaexport-20261221`。未实机验证（adb 无设备），待真机 0.4.22 确认对话线程、加粗渲染、重新识别与课表分享/保存。详情见 §29。

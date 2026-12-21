@@ -57,4 +57,30 @@ class NoteAnswerMarkdownTest {
         assertEquals("line1", (blocks[1] as NoteAnswerBlock.Code).code)
         assertEquals("", (blocks[1] as NoteAnswerBlock.Code).language)
     }
+
+    @Test fun chineseBoldLeadersGetFlankingSpaces() {
+        assertEquals(
+            "**解释：** 有。古罗马",
+            NoteAnswerMarkdown.normalizeEmphasis("**解释：**有。古罗马"),
+        )
+        assertEquals(
+            "**示例：** 罗马帝国",
+            NoteAnswerMarkdown.normalizeEmphasis("**示例：**罗马帝国"),
+        )
+        assertEquals(
+            "这是 **“重点”**。",
+            NoteAnswerMarkdown.normalizeEmphasis("这是**“重点”**。"),
+        )
+    }
+
+    @Test fun alreadyValidEmphasisAndInlineCodeStayUnchanged() {
+        assertEquals(
+            "**解释：** 有。",
+            NoteAnswerMarkdown.normalizeEmphasis("**解释：** 有。"),
+        )
+        assertEquals(
+            "`**a：**b` 保持代码",
+            NoteAnswerMarkdown.normalizeEmphasis("`**a：**b` 保持代码"),
+        )
+    }
 }

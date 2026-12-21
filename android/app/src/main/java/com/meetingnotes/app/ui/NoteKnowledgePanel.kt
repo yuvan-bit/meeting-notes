@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.asImageBitmap
@@ -282,11 +283,23 @@ fun NoteKnowledgePanel(note: NoteDetail, selectedQuote: String = "",
 
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("知识点与照片", style = MaterialTheme.typography.titleMedium)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("知识点与照片", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                if (data?.aiAvailable == true) {
+                    TextButton(
+                        onClick = { action {
+                            val active = transport ?: throw IOException("请联网后重新识别")
+                            val current = data ?: throw IOException("请先刷新知识点")
+                            if (current.revision != renderedRevision) throw IOException("正文已更新，请先刷新整条笔记")
+                            active.refreshHighlights(note.jobId, current.revision)
+                            reload(generate = false)
+                        } },
+                        enabled = !busy && cacheHealthy,
+                    ) { Text("重新识别") }
+                }
                 TextButton(onClick = { refresh++; questionHistoryRefresh++ }, enabled = !busy) { Text("刷新") }
             }
-            Text("长按正文选取后可添加知识点；问题仅围绕当前选中内容。", style = MaterialTheme.typography.bodySmall)
+            Text("长按正文选取可添加精确短句；AI 高亮会优先选短术语，旧高亮偏长时可点“重新识别”。", style = MaterialTheme.typography.bodySmall)
             if (busy || (data == null && error == null)) LinearProgressIndicator(Modifier.fillMaxWidth())
             error?.let {
                 Surface(color = MaterialTheme.colorScheme.errorContainer, shape = AdaptiveShape(RoundedCornerShape(14.dp))) {
