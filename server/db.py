@@ -346,8 +346,22 @@ CREATE TABLE IF NOT EXISTS account_invites (
     used_at TEXT,
     revoked_at TEXT,
     invited_email TEXT,
-    user_id TEXT REFERENCES users(id)
+    user_id TEXT REFERENCES users(id),
+    max_uses INTEGER NOT NULL DEFAULT 1,
+    used_count INTEGER NOT NULL DEFAULT 0,
+    note TEXT,
+    creator_user_id TEXT REFERENCES users(id)
 );
+CREATE TABLE IF NOT EXISTS account_invite_uses (
+    id TEXT PRIMARY KEY,
+    invite_id TEXT NOT NULL REFERENCES account_invites(id),
+    user_id TEXT NOT NULL REFERENCES users(id),
+    email_hash TEXT NOT NULL,
+    used_at TEXT NOT NULL,
+    UNIQUE(invite_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_account_invite_uses_invite
+    ON account_invite_uses(invite_id);
 CREATE TABLE IF NOT EXISTS user_sessions (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id),
@@ -485,6 +499,21 @@ def _migrate_tenants(conn: sqlite3.Connection) -> None:
     for name in ("revoked_at", "invited_email"):
         if name not in _columns(conn, "account_invites"):
             conn.execute(f"ALTER TABLE account_invites ADD COLUMN {name} TEXT")
+    invite_columns = _columns(conn, "account_invites")
+    if "max_uses" not in invite_columns:
+        conn.execute("ALTER TABLE account_invites ADD COLUMN max_uses INTEGER NOT NULL DEFAULT 1")
+    if "used_count" not in invite_columns:
+        conn.execute("ALTER TABLE account_invites ADD COLUMN used_count INTEGER NOT NULL DEFAULT 0")
+        conn.execute(
+            "UPDATE account_invites SET used_count=CASE WHEN used_at IS NOT NULL THEN 1 ELSE 0 END"
+        )
+    for name in ("note", "creator_user_id"):
+        if name not in invite_columns:
+            conn.execute(f"ALTER TABLE account_invites ADD COLUMN {name} TEXT")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_account_invites_creator "
+        "ON account_invites(creator_user_id, created_at)"
+    )
     for name in ("school", "avatar_asset_id"):
         if name not in _columns(conn, "user_profiles"):
             conn.execute(f"ALTER TABLE user_profiles ADD COLUMN {name} TEXT")

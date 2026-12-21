@@ -149,6 +149,16 @@ class ApiClient internal constructor(private val settings: SettingsStore, privat
         accountRequest(serverUrl, "/api/v1/accounts/logout", "{}", sessionToken)
     }
 
+    suspend fun listAccountInvites(): AccountInviteList =
+        json.decodeFromString(request("/api/v1/accounts/invites"))
+
+    suspend fun createAccountInvite(): AccountInviteCreated =
+        json.decodeFromString(request("/api/v1/accounts/invites", method = "POST"))
+
+    suspend fun revokeAccountInvite(inviteId: String) {
+        request("/api/v1/accounts/invites/${encodePathSegment(inviteId)}", method = "DELETE")
+    }
+
     private suspend fun accountRequest(
         serverUrl: String, path: String, body: String, sessionToken: String? = null,
         expectedStatus: Int? = null,

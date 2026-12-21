@@ -105,8 +105,8 @@ def request_registration_code(
             , (now_text,),
         )
         invite = conn.execute(
-            "SELECT expires_at, invited_email, user_id FROM account_invites "
-            "WHERE token_hash=? AND used_at IS NULL AND revoked_at IS NULL",
+            "SELECT expires_at, invited_email, used_count, max_uses FROM account_invites "
+            "WHERE token_hash=? AND revoked_at IS NULL AND used_count<max_uses",
             (invite_hash,),
         ).fetchone()
         eligible = bool(

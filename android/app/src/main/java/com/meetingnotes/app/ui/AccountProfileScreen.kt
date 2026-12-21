@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material3.*
@@ -84,6 +85,7 @@ fun AccountProfileScreen(
     var originalGrade by rememberSaveable { mutableStateOf<String?>(null) }
     var showGrades by rememberSaveable { mutableStateOf(false) }
     var showPersonal by remember { mutableStateOf(false) }
+    var showInvites by remember { mutableStateOf(false) }
     var pendingAvatarPath by rememberSaveable { mutableStateOf("") }
     var pendingAvatarPreview by remember { mutableStateOf<ByteArray?>(null) }
     var removeAvatar by rememberSaveable { mutableStateOf(false) }
@@ -267,6 +269,7 @@ fun AccountProfileScreen(
                     onRefresh = { reload++ },
                     onIdentity = { showPersonal = true },
                     onArchives = onOpenArchives,
+                    onInvite = { showInvites = true },
                 )
             } else {
             Column(
@@ -322,6 +325,13 @@ fun AccountProfileScreen(
                 description = "按项目整理录音、笔记与待办",
                 enabled = !busy,
                 onClick = onOpenArchives,
+            )
+            ProfileLinkButton(
+                icon = { Icon(Icons.Filled.Share, contentDescription = null) },
+                title = "邀请同学",
+                description = "生成邀请码，邀请同学注册聆序",
+                enabled = !busy,
+                onClick = { showInvites = true },
             )
             DailyReadingCard()
             }
@@ -451,6 +461,7 @@ fun AccountProfileScreen(
         )
     }
     if (showPersonal) PersonalProfileDialog(store = container.personalProfiles, api = container.api, syncController = { container.personalProfileSyncController() }, onClose = { showPersonal = false })
+    if (showInvites) InviteFriendsDialog(api = container.api, onClose = { showInvites = false })
 }
 
 @Composable

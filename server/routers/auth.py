@@ -2,9 +2,18 @@ from __future__ import annotations
 
 import sqlite3
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 
-from ..accounts import authenticate_account, create_session, register_account
+from ..accounts import (
+    InviteQuotaExceeded,
+    authenticate_account,
+    create_session,
+    create_user_invite,
+    creator_invite_summary,
+    list_creator_invites,
+    register_account,
+    revoke_invite_for_creator,
+)
 from ..account_profile import AccountProfilePatch, AccountRegister
 from ..chat_common import ensure_device_settings
 from ..config import Settings
@@ -176,6 +185,45 @@ def account_me(user: dict = Depends(require_account)):
         "id": user["id"], "email": user.get("email"),
         "username": user["username"], "display_name": user["display_name"],
     }
+
+
+@router.get("/accounts/invites")
+def list_account_invites(
+    device: dict = Depends(require_device),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    summary = creator_invite_summary(db, device["user_id"])
+    return {
+        "invites": list_creator_invites(db, device["user_id"]),
+        **summary,
+    }
+
+
+@router.post("/accounts/invites", status_code=201)
+def create_account_invite(
+    device: dict = Depends(require_device),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    try:
+        invite = create_user_invite(db, device["user_id"])
+    except InviteQuotaExceeded as exc:
+        raise HTTPException(
+            status_code=429, detail=str(exc), headers={"Retry-After": "3600"}
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="账号不存在或已停用") from exc
+    return {"invite": invite}
+
+
+@router.delete("/accounts/invites/{invite_id}", status_code=204)
+def revoke_account_invite(
+    invite_id: str,
+    device: dict = Depends(require_device),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    if not revoke_invite_for_creator(db, device["user_id"], invite_id):
+        raise HTTPException(status_code=404, detail="邀请码不存在、已用完或已撤销")
+    return Response(status_code=204)
 
 
 @router.get("/accounts/profile")
