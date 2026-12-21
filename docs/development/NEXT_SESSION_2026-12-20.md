@@ -147,3 +147,9 @@
 - 高亮精炼：服务端提示改为最多 10 个短术语/关键短句（目标 4–48 字、上限 80 字符），`_ai_highlight_ranges` 校验 4..80、逐字唯一、拒绝重叠；新增 `?refresh=true` 原子替换 AI 高亮并保留手动高亮/用户删除项与历史；客户端知识点面板新增“重新识别”按钮。服务端候选 `20261221-hlift` 已激活（备份 `release-20261221-hlift`），公网健康 200；新增 2 项测试与 7 项相关测试通过（全文件另有 1 项 Windows safe-delete 环境失败，与改动无关）。
 - 课表导出：`WeeklyTimetableExport.kt` Canvas/Bitmap 生成当周图片（5 列或周末有课 7 列，含周次/日期/今天/课程时间地点教师/页脚），`TimetableExportDialog.kt` 预览、系统分享（FileProvider cache）、保存到 `Pictures/Lingxu`（Android 10+ MediaStore）；标准周览 WeekControl 分享图标与剖象课表图标/菜单入口。
 - Release **0.4.22 / code32 / arm64**，32,970,484 bytes，SHA-256 `9f51738f5b577d5a01eb2db790b1a0c86a3e7c1cb85d8b6f8d906e77d3854634`，已发布且公网下载一致；旧 code31 备份 `/var/backups/meeting-notes/apk-code31-before-qaexport-20261221`。未实机验证（adb 无设备），待真机 0.4.22 确认对话线程、加粗渲染、重新识别与课表分享/保存。详情见 §29。
+
+## 2026-12-21 多学校教务网页导入（0.4.23，待真实学生测试）
+
+- 新增学校选择弹窗与通用内嵌教务网页：保留原企微入口（湖北商贸学院），新增武汉城市学院（青果 KINGOSOFT）预设及任意青果学校 HTTPS 网址输入；学生自行在内嵌网页登录，应用不保存凭据，关闭后清 Cookie/WebStorage/缓存/历史。新增 `academic_kingosoft.js` 课表网格提取器与 `AcademicKingosoft.kt` 解析器，输出沿用标准 CSV 与原有预览/保存流程。
+- 验证：Android JVM 全量 **771 项，770 通过、1 跳过、0 失败、0 错误**；Node+Chromium 合成提取 **9 项通过**；lint **0 errors / 12 warnings**（新文件无告警）；Release **0.4.23/code33/arm64**，33,011,763 bytes，SHA-256 `c5b1b4ac6ec81d68910dc5a943aaabf874b21368a07ebfb778469fa5b5c724f6` 已发布，公网 `latest` 与 `/health` 已核对，旧 code32 备份在 `/var/backups/meeting-notes/apk-code32-before-multischool-20261221`。
+- 未验证：无 ADB 设备；未真机安装，未真实登录武汉城市学院，未读取真实学期课表。下一步由用户找学生用 0.4.23 实测“连接学校教务 → 武汉城市学院 → 自行登录 → 学期课表 → 读取当前课表”；若失败，收集脱敏课表 HTML/识别提示（不要密码/验证码/Cookie）补真实 DOM 适配。详情见 `HANDOFF_2026-12-20.md` §30。

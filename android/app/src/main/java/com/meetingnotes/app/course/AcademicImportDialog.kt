@@ -71,6 +71,8 @@ internal fun AcademicImportDialog(
     var editingResult by remember { mutableStateOf(false) }
     var showPeriods by remember { mutableStateOf(false) }
     var portal by remember { mutableStateOf(false) }
+    var chooser by remember { mutableStateOf(false) }
+    var webSchool by remember { mutableStateOf<AcademicSchool?>(null) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -139,6 +141,36 @@ internal fun AcademicImportDialog(
         }
     }
     if (!shown) return
+    if (chooser) return AcademicPortalChooserDialog(
+        onClose = { chooser = false },
+        onOpenLegacy = {
+            chooser = false
+            portal = true
+        },
+        onOpenSchool = { school ->
+            chooser = false
+            webSchool = school
+        },
+    )
+    val selectedWebSchool = webSchool
+    if (selectedWebSchool != null) return AcademicWebPortalDialog(
+        school = selectedWebSchool,
+        onClose = {
+            webSchool = null
+            chooser = true
+        },
+        onTable = { csv, note ->
+            table = csv
+            source = null
+            mode = AcademicSource.Portal
+            choosingSource = false
+            editingResult = false
+            sourceNote = note
+            showPeriods = false
+            webSchool = null
+            error = ""
+        },
+    )
     if (portal) return AcademicPortalDialog(
         onClose = { portal = false },
         onTable = { csv, note ->
@@ -228,9 +260,9 @@ internal fun AcademicImportDialog(
                                 style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                         }
                         ImportSourceCard(
-                            title = "连接学校教务", detail = "企微扫码登录，查询后识别课程列表",
+                            title = "连接学校教务", detail = "选择已适配学校，或输入其他学校教务网址",
                             icon = Icons.Filled.QrCodeScanner, emphasized = true, enabled = !busy,
-                            onClick = { portal = true },
+                            onClick = { chooser = true },
                         )
                         ImportSourceCard(
                             title = "识别教务列表截图", detail = if (busy) "正在本机识别，请稍候…" else "含星期、节次与课程信息的列表长截图",
