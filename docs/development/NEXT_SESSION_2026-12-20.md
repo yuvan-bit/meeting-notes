@@ -178,3 +178,10 @@
 - 修改文件：`AppRoot.kt`、`TodayScreen.kt`（新）、`CutawayTodayContent.kt`（新）、`DailyBriefingScreen.kt`、`AccountProfileScreen.kt`、`SettingsScreen.kt`、`CutawayProfileScreen.kt`、`CutawayRecordContent.kt`、`CutawayIndexNotes.kt`、`CutawayIndexTodo.kt`、`CutawayPrimitives.kt`、`CutawaySemesterView.kt`、`Theme.kt`、`app/webui.py`。
 - 验证：JVM **782 项 / 0 failures / 0 errors / 7 skipped**；lint **0 errors / 12 warnings / 12 information**；隔离预览包模拟器走查截图 `tmp/ui-redesign-*.png`（含纸墨/剖象首页、简报页、个人页、设置页、320dp 课表/笔记/首页）。预览包已卸载、模拟器已关闭、未触碰主包数据；未真机、未发版、未提交。
 - 注意：用 `Z:/android` 运行 Gradle（`C:/Users/asus/.codex/build-links/...` 路径会触发测试 ClassNotFound 与 Kotlin 增量缓存根路径混用）。
+
+
+## 2026-12-22 发版补记（0.4.27 / code37）
+
+- UI 重构已提交为 `bce9df0` 并推送 `origin/codex/meeting-ai-cutaway-integration`；版本号升至 0.4.27/code37 后重新构建 Release 并发布到服务器（`publish-apk`），公网 `latest` 返回 code37、完整下载 SHA-256 一致，`/meeting/health` 200。
+- 发布 APK：`tmp/meeting-0.4.27-code37-ui.apk`，33,104,319 bytes，SHA-256 `3372392fd35cab2b5cdad68cb2d9534de321ecaca61c4add6e8b59b9fdb7f665`；旧 code36 备份 `/var/backups/meeting-notes/apk-code36-before-ui-20261222`。
+- 服务端程序未改，仅发 APK；真机安装与测试待用户反馈。
