@@ -101,6 +101,16 @@ data class RecordingCreateRequest(
 )
 
 @Serializable
+data class RecordingAutoTitleRequest(val title: String)
+
+@Serializable
+data class RecordingAutoTitleResponse(
+    @SerialName("recording_id") val recordingId: String = "",
+    val title: String = "",
+    val updated: Boolean = false,
+)
+
+@Serializable
 data class RecordingCreateResponse(
     @SerialName("recording_id") val recordingId: String,
     @SerialName("chunk_size") val chunkSize: Int,
@@ -161,6 +171,10 @@ data class LocalRecording(
     @SerialName("job_id") val jobId: String? = null,
     val error: String? = null,
     @SerialName("recording_timeline") val recordingTimeline: RecordingTimeline? = null,
+    /** True when the title was generated from date/time/timetable rather than entered by the user. */
+    @SerialName("title_auto") val titleAuto: Boolean = false,
+    /** True after an automatic local rename that still has to be sent to an uploaded recording. */
+    @SerialName("title_sync_pending") val titleSyncPending: Boolean = false,
 ) {
     companion object {
         const val STATUS_RECORDED = "recorded"

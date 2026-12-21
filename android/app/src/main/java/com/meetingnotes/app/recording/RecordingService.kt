@@ -23,6 +23,7 @@ import com.meetingnotes.app.MainActivity
 import com.meetingnotes.app.MeetingApp
 import com.meetingnotes.app.Notifications
 import com.meetingnotes.app.R
+import com.meetingnotes.app.course.RecordingAutoTitle
 import com.meetingnotes.app.data.LocalRecording
 import com.meetingnotes.app.data.RecordingTimeline
 import com.meetingnotes.app.upload.UploadScheduler
@@ -42,6 +43,7 @@ class RecordingService : Service() {
     private var lastCheckpointElapsed = 0L
     private var paused = false
     private var title = ""
+    private var titleAuto = false
     private var contentType = "auto"
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -67,6 +69,7 @@ class RecordingService : Service() {
         id = recordingId, title = title, contentType = contentType,
         filePath = requireNotNull(outputFile).absolutePath, durationMs = duration,
         createdAtMs = startedAtEpoch, recordingTimeline = timing,
+        titleAuto = titleAuto,
     )
 
     private fun checkpoint() {
@@ -103,7 +106,13 @@ class RecordingService : Service() {
             stopSelf()
             return
         }
-        title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "未命名录音" }
+        title = intent.getStringExtra(EXTRA_TITLE).orEmpty().trim()
+        titleAuto = intent.getBooleanExtra(EXTRA_TITLE_AUTO, false)
+        if (title.isBlank()) {
+            val snapshot = runCatching { container.semesterLocalStore.readCurrent().snapshot }.getOrNull()
+            title = RecordingAutoTitle.titleFor(System.currentTimeMillis(), snapshot?.semester, snapshot?.timezone)
+            titleAuto = true
+        }
         contentType = intent.getStringExtra(EXTRA_TYPE) ?: "auto"
         recordingId = UUID.randomUUID().toString()
         startedAtEpoch = System.currentTimeMillis()
@@ -399,12 +408,14 @@ class RecordingService : Service() {
         const val ACTION_PAUSE = "com.meetingnotes.app.action.PAUSE"
         const val ACTION_RESUME = "com.meetingnotes.app.action.RESUME"
         const val EXTRA_TITLE = "title"
+        const val EXTRA_TITLE_AUTO = "title_auto"
         const val EXTRA_TYPE = "content_type"
 
-        fun start(context: Context, title: String, contentType: String) {
+        fun start(context: Context, title: String, contentType: String, titleAuto: Boolean = false) {
             val intent = Intent(context, RecordingService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_TITLE, title)
+                putExtra(EXTRA_TITLE_AUTO, titleAuto)
                 putExtra(EXTRA_TYPE, contentType)
             }
             androidx.core.content.ContextCompat.startForegroundService(context, intent)

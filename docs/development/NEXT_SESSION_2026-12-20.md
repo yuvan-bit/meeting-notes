@@ -120,3 +120,10 @@
 - 服务器 Nginx、证书、服务均未改动。`https://8.148.8.55/meeting` 严格 HTTPS 连续验证 200，IP 证书由 certbot shortlived 自动续期。
 - 已提交 `7901611` 回退 `dc53d4e`：App 生产入口恢复为 `https://8.148.8.55/meeting`，9 项定向 JVM 测试通过；以 `-PpublicBaseUrl=https://8.148.8.55/meeting` 重建 Release（SHA-256 `962F479E0C3F7D708BBB7E6254C345C47290AD5B5EFDE4B94EAD54CE2217AF0E`，签名与既有版本一致）。
 - 构建与验证期间 ADB 无设备，未执行真机覆盖安装。真机重连后执行 `adb -s e6e3af68 install -r` 安装新 APK 并核对哈希。后续若需域名入口，先完成阿里云 ICP 备案。详见 `HANDOFF_2026-12-20.md` §22。
+
+## 2026-12-21 录音自动命名、课表新建课程与 0.4.19 发布
+
+- 已实现：未命名录音按开始时间对照课表自动命名为 `yyyy-MM-dd HH:mm [课程名]`，无匹配仅日期时间；课表页“新建课程”弹窗；历史托管标题启动时批量回填并同步服务端（仅空/未命名/自动格式标题，不覆盖手动标题与 AI topic）；服务端新增 `PATCH /api/v1/recordings/{recording_id}/auto-title` 并部署到 `/opt/meeting-notes`（候选 `20261221-titles`，备份 `release-20261221-titles`）。
+- 49:15 录音 `rec_ba2e1fcb78e248b1ada9d34844a12565` 的 summarize `uncertain` 状态已恢复，数据库确认转写/总结均 succeeded、`jobs.status=done`、`notes.summary_status=ready`。
+- 新 Release **0.4.19 / code29 / arm64**，32,910,832 bytes，SHA-256 `565912fd3fbbb636291edc38e4ec4b07ae2c0bd35421d76fe875f5b53c2b8818`；已用服务端 `publish-apk` 发布，公网下载逐字节一致；旧 code28 备份在 `/var/backups/meeting-notes/apk-code28-before-autotitle-20261221`。
+- 未完成：真机 `e6e3af68` 未连接、新 APK 未安装；模拟器 x86_64 且主机内存不足未完成 UI 走查。下一步真机 `adb -s e6e3af68 install -r` 后核对 code29，验证“新建课程”弹窗、历史 37 条 `未命名录音` 回填及服务端同步。详情见 `HANDOFF_2026-12-20.md` §26。

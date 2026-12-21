@@ -127,6 +127,7 @@ class MeetingApp : Application() {
         container = AppContainer(this)
         Notifications.createChannels(this)
         com.meetingnotes.app.personal.Reminders.start(this)
+        CoroutineScope(Dispatchers.IO).launch { runCatching { RecordingAutoTitleSync.run(container) } }
         if (container.settings.isPaired) {
             CoroutineScope(Dispatchers.IO).launch { container.recordingClock.refresh() }
             CoroutineScope(Dispatchers.IO).launch { LocalCheckWorker.checkNow(this@MeetingApp) }

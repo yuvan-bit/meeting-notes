@@ -56,7 +56,25 @@ class RecordingStore(context: Context) {
                 error = null,
                 serverRecordingId = serverRecordingId,
                 jobId = jobId,
+                // The upload carried the current local title.
+                titleSyncPending = false,
             )
+        }
+    }
+
+    /** Rename a recording that was not named by the user; caller decides cloud sync need. */
+    @Synchronized
+    fun updateAutoTitle(id: String, title: String, syncPending: Boolean) {
+        update(id) {
+            it.copy(title = title, titleAuto = true, titleSyncPending = syncPending)
+        }
+    }
+
+    /** Record the server's authoritative title and clear the pending rename marker. */
+    @Synchronized
+    fun markTitleSynced(id: String, serverTitle: String, titleAuto: Boolean) {
+        update(id) {
+            it.copy(title = serverTitle, titleAuto = titleAuto, titleSyncPending = false)
         }
     }
 

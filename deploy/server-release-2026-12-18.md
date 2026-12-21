@@ -4,12 +4,12 @@
 
 ## 布局
 
-- 公网 HTTPS 技术入口：`https://8.148.8.55/meeting`；普通 Android Release 已编入，UI 不显示裸 IP。未购买域名或其他付费网络服务。
+- 域名目标入口：`https://lingxuapp.asia/meeting`。根域名 A 记录已添加为 `8.148.8.55`，权威 DNS 与公共解析器均已确认；当前 IP HTTPS 健康路径可严格校验并返回 200，但带 `lingxuapp.asia` SNI 的 TLS 握手被服务器重置。完成域名 Nginx/证书配置并通过严格 TLS 健康检查前，不要把此目标作为可用入口发布。
 - API：`127.0.0.1:8000`，Nginx 现有 HTTPS server 中引入 `deploy/nginx-meeting-location.conf`。保留根站 Basic Auth 和原站文件；仅应用前缀关闭站点 Basic Auth，业务仍使用设备/账号鉴权。
 - 当前程序：`/opt/meeting-notes` 指向 `/opt/meeting-notes-candidates/20261218-responseslocal2`；程序 root 管理、服务以 `meeting` 运行。旧候选均保留。
 - 数据：`/var/lib/meeting-notes`；配置：`/etc/meeting-notes.env`，权限按现有安装保持，不能输出其内容。
 - 常驻单元：`meeting-notes.service`、`meeting-notes-dispatcher.service`；保留 `meeting-notes-cleanup.timer`。API 每小时独立执行私有图片孤立回收，即使聊天关闭也运行。
-- 当前 IP 证书到期 `2026-12-24 02:33:49 GMT`；`snap.certbot.renew.timer` 活动，续期 dry-run 和现有 Nginx reload hook 已验证。后续仍需确认实际续期结果。
+- 当前证书对应历史入口，不覆盖新域名；`snap.certbot.renew.timer` 和旧续期 hook 的历史状态不代表新域名证书已签发。新域名需单独签发并用严格 TLS 验证。
 
 ## 新版本准备
 

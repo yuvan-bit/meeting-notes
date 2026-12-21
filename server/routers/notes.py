@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import mimetypes
+import re
 import shutil
 import sqlite3
 from datetime import datetime, timezone
@@ -10,7 +11,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from ..config import Settings
@@ -385,6 +386,78 @@ def update_note_metadata(
         "summary": payload.summary[:500],
         "updated_at": now,
     }
+
+
+
+_AUTO_RECORDING_TITLE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-2][0-9]:[0-5][0-9](?: \S(?:.*\S)?)?$")
+
+
+def _untitled_recording_title(value: str | None) -> bool:
+    text = (value or "").strip()
+    return not text or text.startswith("未命名录音")
+
+
+def _auto_recording_title(value: str | None) -> bool:
+    return bool(isinstance(value, str) and len(value) <= 200 and _AUTO_RECORDING_TITLE.fullmatch(value))
+
+
+class RecordingAutoTitle(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=1, max_length=200)
+
+    @field_validator("title")
+    @classmethod
+    def valid_auto_title(cls, value: str) -> str:
+        if value != value.strip() or any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise ValueError("自动命名格式无效")
+        if not _auto_recording_title(value):
+            raise ValueError("自动命名格式无效")
+        return value
+
+
+@router.patch("/recordings/{recording_id}/auto-title")
+def set_recording_auto_title(
+    recording_id: str,
+    payload: RecordingAutoTitle,
+    device: dict = Depends(require_device),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    """Name only untitled or previously auto-named recordings; manual titles always win."""
+    title = payload.title
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        recording = db.execute(
+            "SELECT id, title FROM recordings WHERE id=? AND user_id=?",
+            (recording_id, device["user_id"]),
+        ).fetchone()
+        if recording is None:
+            raise HTTPException(status_code=404, detail="录音不存在")
+        current = recording["title"] or ""
+        managed = (_untitled_recording_title(current) or _auto_recording_title(current))
+        if not managed:
+            return {"recording_id": recording_id, "title": current, "updated": False, "notes_updated": 0}
+        if current == title:
+            return {"recording_id": recording_id, "title": current, "updated": False, "notes_updated": 0}
+        db.execute(
+            "UPDATE recordings SET title=? WHERE id=? AND user_id=?",
+            (title, recording_id, device["user_id"]),
+        )
+        notes_updated = 0
+        # A pending summarize stage validates dir_rel/manual_revision/updated_at against
+        # its baseline. Renaming only the display topic keeps that baseline intact.
+        for note in db.execute(
+            "SELECT n.id, n.topic FROM notes n JOIN jobs j ON j.id=n.job_id "
+            "WHERE j.recording_id=? AND n.user_id=?",
+            (recording_id, device["user_id"]),
+        ).fetchall():
+            topic = (note["topic"] or "").strip()
+            if _untitled_recording_title(topic) or topic == current.strip() or _auto_recording_title(topic):
+                db.execute(
+                    "UPDATE notes SET topic=? WHERE id=? AND user_id=?",
+                    (title, note["id"], device["user_id"]),
+                )
+                notes_updated += 1
+    return {"recording_id": recording_id, "title": title, "updated": True, "notes_updated": notes_updated}
 
 
 @router.get("/notes/{job_id}/files/{name}")

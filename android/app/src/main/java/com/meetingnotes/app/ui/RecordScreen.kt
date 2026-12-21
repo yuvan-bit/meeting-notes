@@ -78,6 +78,8 @@ import androidx.core.content.ContextCompat
 import com.meetingnotes.app.MeetingApp
 import com.meetingnotes.app.R
 import com.meetingnotes.app.data.LocalRecording
+import com.meetingnotes.app.RecordingAutoTitleSync
+import com.meetingnotes.app.course.RecordingAutoTitle
 import com.meetingnotes.app.course.RecordingCourseAssociationDialog
 import com.meetingnotes.app.recording.RecordingService
 import com.meetingnotes.app.upload.UploadScheduler
@@ -105,6 +107,11 @@ fun RecordScreen() {
     var courseRecording by remember { mutableStateOf<LocalRecording?>(null) }
     var cloudRecording by remember { mutableStateOf<LocalRecording?>(null) }
 
+    // Backfill unnamed recordings from the local timetable and retry any pending server renames.
+    LaunchedEffect(container) {
+        runCatching { RecordingAutoTitleSync.run(container) }
+    }
+
     LaunchedEffect(recordingState.error) {
         val message = recordingState.error
         if (!message.isNullOrBlank()) {
@@ -121,10 +128,12 @@ fun RecordScreen() {
     }
 
     val startRecording: (notificationGranted: Boolean) -> Unit = { notificationGranted ->
-        val finalTitle = title.trim().ifBlank {
-            "未命名录音 " + SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date())
+        val manualTitle = title.trim().takeIf { it.isNotEmpty() }
+        val finalTitle = manualTitle ?: run {
+            val snapshot = runCatching { container.semesterLocalStore.readCurrent().snapshot }.getOrNull()
+            RecordingAutoTitle.titleFor(System.currentTimeMillis(), snapshot?.semester, snapshot?.timezone)
         }
-        RecordingService.start(context, finalTitle, contentType)
+        RecordingService.start(context, finalTitle, contentType, titleAuto = manualTitle == null)
         if (Build.VERSION.SDK_INT >= 33 && !notificationGranted) {
             notice = "录音已开始，但通知权限未开启；切到后台或锁屏后，录音状态可能不易查看。可在系统设置中开启通知。"
         }
@@ -276,7 +285,7 @@ fun RecordScreen() {
                         Column(Modifier.weight(1f)) {
                             Text(if (recordingState.active) "正在录制" else "新建录音", style = MaterialTheme.typography.titleLarge)
                             Text(
-                                if (recordingState.active) "音频持续保存在本机" else "标题可以留空，之后仍可在笔记中识别",
+                                if (recordingState.active) "音频持续保存在本机" else "标题可留空，将按日期、时间和课程表自动命名",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

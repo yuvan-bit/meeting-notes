@@ -60,6 +60,7 @@ internal fun CutawaySemesterView(
     onCloud: () -> Unit,
     onPeriods: () -> Unit,
     onTermInfo: () -> Unit,
+    onCreateCourse: () -> Unit,
     onClear: () -> Unit,
     onSave: () -> Unit,
     replaceExisting: Boolean,
@@ -101,6 +102,11 @@ internal fun CutawaySemesterView(
                     Icon(Icons.Filled.MoreHoriz, "课表管理与其他导入方式")
                 }
                 DropdownMenu(expanded = showManage, onDismissRequest = { showManage = false }) {
+                    DropdownMenuItem(text = { Text("新建课程") },
+                        leadingIcon = { Icon(Icons.Filled.Add, null) },
+                        enabled = canSave && preview == null,
+                        onClick = { showManage = false; onCreateCourse() })
+                    HorizontalDivider()
                     DropdownMenuItem(text = { Text("跨设备课表") },
                         leadingIcon = { Icon(Icons.Filled.CloudSync, null) },
                         onClick = { showManage = false; onCloud() })
@@ -134,6 +140,7 @@ internal fun CutawaySemesterView(
                 onImportAcademic = onImportAcademic,
                 onImportCalendar = onImportCalendar,
                 onImportFile = onImportFile,
+                onCreateCourse = onCreateCourse,
             )
         } else {
             Row(
@@ -378,6 +385,7 @@ private fun EmptyCutawaySemester(
     onImportAcademic: () -> Unit,
     onImportCalendar: () -> Unit,
     onImportFile: () -> Unit,
+    onCreateCourse: () -> Unit,
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 23.dp, vertical = 8.dp),
@@ -393,6 +401,11 @@ private fun EmptyCutawaySemester(
         CutawayRule()
         Button(onClick = onImportAcademic, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
             Text("识别并导入课表")
+        }
+        OutlinedButton(onClick = onCreateCourse, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("手动创建课程")
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(onClick = onImportCalendar, enabled = !busy, modifier = Modifier.weight(1f)) { Text("系统日历") }

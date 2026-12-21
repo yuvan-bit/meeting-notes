@@ -70,6 +70,7 @@ internal fun SemesterScreen(onBack: (() -> Unit)? = null) {
     var showTermInfo by remember { mutableStateOf(false) }
     var metadataView by remember { mutableStateOf<SemesterLocalView?>(null) }
     var editPeriods by remember { mutableStateOf(false) }
+    var creatingCourse by remember { mutableStateOf(false) }
     var showRecognitionNote by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val canSave = !busy && writeReady && localView != null
@@ -173,6 +174,16 @@ internal fun SemesterScreen(onBack: (() -> Unit)? = null) {
             editPeriods = false
         }
     }
+    if (creatingCourse) {
+        CourseCreateDialog(
+            existing = saved,
+            timezone = displayTimezone,
+            onClose = { creatingCourse = false },
+        ) { created ->
+            creatingCourse = false
+            replace(created)
+        }
+    }
     metadataView?.let { editing ->
         SemesterMetadataDialog(editing, store, onClose = { metadataView = null }, onSaved = {
             localView = it
@@ -239,6 +250,7 @@ internal fun SemesterScreen(onBack: (() -> Unit)? = null) {
             onCloud = { showCloud = true },
             onPeriods = { if (saved != null) editPeriods = true },
             onTermInfo = { showTermInfo = true },
+            onCreateCourse = { creatingCourse = true },
             onClear = { clearing = true },
             onSave = { preview?.let(::replace) },
             replaceExisting = saved != null,
@@ -302,6 +314,13 @@ internal fun SemesterScreen(onBack: (() -> Unit)? = null) {
                     Icon(Icons.Filled.MoreHoriz, contentDescription = "课表管理与其他导入方式")
                 }
                 DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("新建课程") },
+                        leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                        enabled = canSave,
+                        onClick = { showMenu = false; creatingCourse = true },
+                    )
+                    HorizontalDivider()
                     DropdownMenuItem(
                         text = { Text("跨设备课表") },
                         leadingIcon = { Icon(Icons.Filled.CloudSync, contentDescription = null) },
@@ -373,6 +392,7 @@ internal fun SemesterScreen(onBack: (() -> Unit)? = null) {
                 onAcademic = { academic = true },
                 onCalendar = { calendar = true },
                 onFile = { picker.launch(arrayOf("*/*")) },
+                onCreateCourse = { creatingCourse = true },
             )
         } else {
             if (preview != null) {
@@ -456,6 +476,7 @@ private fun EmptySemesterState(
     onAcademic: () -> Unit,
     onCalendar: () -> Unit,
     onFile: () -> Unit,
+    onCreateCourse: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 24.dp),
@@ -478,13 +499,19 @@ private fun EmptySemesterState(
             Spacer(Modifier.width(8.dp))
             Text("识别并导入课表")
         }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(enabled = enabled, onClick = onCreateCourse, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("手动创建课程")
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TextButton(enabled = enabled, onClick = onCalendar) { Text("系统日历") }
             TextButton(enabled = enabled, onClick = onFile) { Text("JSON 文件") }
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            "识别后先预览，确认后保存在本机",
+            "识别后先预览，确认后保存在本机；也可直接手动创建课程",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

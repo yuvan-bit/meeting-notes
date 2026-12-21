@@ -350,6 +350,16 @@ class ApiClient internal constructor(private val settings: SettingsStore, privat
         return json.decodeFromString(body)
     }
 
+    /** Ask the server to apply an automatic timetable-based title to an untitled recording. */
+    suspend fun updateRecordingAutoTitle(recordingId: String, title: String): RecordingAutoTitleResponse =
+        json.decodeFromString(
+            request(
+                "/api/v1/recordings/${encodePathSegment(recordingId)}/auto-title",
+                method = "PATCH",
+                body = json.encodeToString(RecordingAutoTitleRequest(title)),
+            )
+        )
+
     suspend fun processingStatus(recordingId: String): ProcessingStatus =
         json.decodeFromString(processingRequest(recordingId))
 
