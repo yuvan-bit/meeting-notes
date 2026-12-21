@@ -85,4 +85,38 @@
 - Android JVM **738 tests / 0 failures / 0 errors / 7 skipped**；Release 构建通过。APK SHA-256 为 `76B0C0E5CD4D3AD5098A70511C5DEAFC0D4EB57065C6B61EF7FB8B722F66AC1F`，签名与现有正式包一致。详见 [详细交接](HANDOFF_2026-12-20.md) §18。
 - 服务器 AI 目标专项 **277 passed**。Python 全量曾有 1 个 provider registry 用例失败，但该用例单独复跑和包含它的两个专项集均通过；完整结果仍记为 1167 passed、8 skipped、1 failed，故全量状态尚未全绿。
 - 真实 Responses 网关未请求、服务器未部署；bearer token 继续只放在服务器受保护环境变量中。实际录音消费需转写 provider 和 dispatcher 已配置并运行。
-- 当前 ADB 只有 `emulator-5554`，真机 `e6e3af68` 未连接，最新整合 APK 尚未安装到真机。真机恢复连接后先核验设备和签名，再以 `adb install -r` 安装、保留 app data，并拉回 APK 核对哈希。不要清数据或卸载。
+- 最新整合 APK 已安装到真机 `e6e3af68`，未清 app data；安装和哈希复核见 `HANDOFF_2026-12-20.md` §20。此前“真机未连接/尚未安装”的状态已过期。
+
+## 2026-12-21 DirectMail SMTP 配置完成
+
+- 服务器 `/root/configure-meeting-email.sh` 原顺序会在写入环境文件前校验并失败；已备份为 `/root/configure-meeting-email.sh.bak-20261221-pre-fix` 并替换为修正版（先合并校验、再原子写入、重启失败回滚）。
+- 用户在隐藏提示中亲自输入 DirectMail SMTP 密码，脚本输出 `configuration_validated`、`email_configured=ok`；两个主服务与 cleanup timer 均 active，公网 `/meeting/health` 正常，`MEETING_EMAIL_VERIFICATION_ENABLED=true`，SMTP 参数存在性检查通过。未输出环境文件内容。
+- 尚未请求验证码、未发送真实邮件；真实收件箱、邀请码注册、登录、手机配对和注销仍待用户提供测试邮箱后验收。详见 `HANDOFF_2026-12-20.md` §19。
+
+## 2026-12-21 真实发信测试
+
+- 首次发信 `delivery_status=failed`：SMTP 登录 `535 Authentication failure`（用户确认输错密码）；DNS/TCP/TLS 正常。
+- 用户重新输入正确 SMTP 密码后配置脚本再次 `email_configured=ok`；重发返回 HTTP 202，`delivery_status=sent`（`send_events_total=2`）。详见 `HANDOFF_2026-12-20.md` §19.1。
+- 真实收件箱由用户确认；邮箱绑定邀请码仍有效但未使用，注册/登录/配对/注销尚未执行。详见 `HANDOFF_2026-12-20.md` §19.1。
+
+## 2026-12-21 整合 APK 真机安装
+
+- 真机 `e6e3af68`（`2510DRK44C`）已用 `adb install -r` 安装整合 APK，包 `com.meetingnotes.app` 版本 `0.4.18` / code `28`；应用数据保留，`MainActivity` 已启动。
+- 安装后从设备拉回 APK 与本机构建 SHA-256 一致：`76B0C0E5CD4D3AD5098A70511C5DEAFC0D4EB57065C6B61EF7FB8B722F66AC1F`。安装前 APK 及安装后 APK 均保存在仓库外 `C:\Users\asus\Downloads\meeting-notes-device-rollback-e6e3af68-integrated-20261221-122517\`；旧 APK SHA-256 为 `955A26D691EC33F8ECB2CB3631E249FD7E8371C18CBD4B2E11F5CB322F038B2F`。
+- 仅确认包安装、签名/哈希和启动；真机功能回归、真实 AI 网关和服务器部署仍未完成。详细记录见 `HANDOFF_2026-12-20.md` §20。
+
+## 2026-12-21 域名连通性诊断
+
+- 用户确认业务域名为 `lingxuapp.asia`，目标入口为 `https://lingxuapp.asia/meeting`。根域名 A 记录已在阿里云添加为 `8.148.8.55`，权威 NS 和公共解析器已确认；原有 4 条 `notify` 邮件记录未改。
+- 当前 22/80/443 TCP 可达，HTTP 路径重定向到 HTTPS；IP HTTPS 健康路径严格校验返回 200，但 `lingxuapp.asia` SNI 的 TLS 握手被服务器重置。用户已展示 root SSH 登录成功；无需重新认证。先在该已登录会话只读检查/备份 Nginx，再配置新域名证书并严格验证。
+- Android 生产路由已切换到域名并提交 `dc53d4e`；`ServerEndpointTest` 与 `LegacyEndpointRoutingTest` 两项通过。已安装 APK 仍是域名更改前的构建。
+- 真机 `e6e3af68` 已在线；当前整合 APK 已单独备份到仓库外 `meeting-notes-device-rollback-e6e3af68-pre-domain-20261221-140451`，SHA-256 与已知整合版一致。成功完成 HTTPS 后再用 `adb install -r` 更新，保留 app data。
+- 用户已展示本机 root SSH 登录成功；此前单独启动的自动化 SSH 会话不是该连接，已经结束。不要要求用户重复认证。现有 root 会话仍由用户终端持有；先在该会话只读检查 Nginx/证书/服务状态。阿里云 DNS 控制台和公共解析器 `223.5.5.5`、`8.8.8.8` 均确认 `A @ → 8.148.8.55`，但严格 SNI HTTPS 健康检查仍被服务器重置，本轮未修改 Nginx 或证书。完成证书配置及严格健康检查后，再以 `-PpublicBaseUrl=https://lingxuapp.asia/meeting` 构建 Release、ADB 更新真机并核对哈希；此前 AI 网关和 ASR provider 上线配置仍需另行核验。细节见 `HANDOFF_2026-12-20.md` §21。
+- 从 root shell 回报，Nginx active，但当前活动站点只配置 `server_name 8.148.8.55`，443 只监听内网地址 `172.25.5.232`，证书仅覆盖 IP 且于 2026-12-24 到期。仍待只读检查完整 TLS 指令、监听 socket 和本机域名 SNI 握手，以确定握手重置原因；此前没有改服务配置。
+
+## 2026-12-21 域名阻断根因（已定位）
+
+- 通过用户加入的专用公钥 SSH 只读检查服务器后确认：`http://lingxuapp.asia` 外部访问返回阿里云 ICP 未备案阻断页（403，`Server: Beaver`，`Non-compliance ICP Filing`）；HTTPS 带域名 SNI 时握手可达 Nginx 但外部连接常被 RST，服务器本机访问正常。根因是 `lingxuapp.asia` 未完成 ICP 备案，不是 Nginx 证书配置问题；备案完成前不要继续为域名签发证书或构建域名版 APK。
+- 服务器 Nginx、证书、服务均未改动。`https://8.148.8.55/meeting` 严格 HTTPS 连续验证 200，IP 证书由 certbot shortlived 自动续期。
+- 已提交 `7901611` 回退 `dc53d4e`：App 生产入口恢复为 `https://8.148.8.55/meeting`，9 项定向 JVM 测试通过；以 `-PpublicBaseUrl=https://8.148.8.55/meeting` 重建 Release（SHA-256 `962F479E0C3F7D708BBB7E6254C345C47290AD5B5EFDE4B94EAD54CE2217AF0E`，签名与既有版本一致）。
+- 构建与验证期间 ADB 无设备，未执行真机覆盖安装。真机重连后执行 `adb -s e6e3af68 install -r` 安装新 APK 并核对哈希。后续若需域名入口，先完成阿里云 ICP 备案。详见 `HANDOFF_2026-12-20.md` §22。
