@@ -170,6 +170,10 @@ internal fun AcademicImportDialog(
             webSchool = null
             error = ""
         },
+        onUseScreenshot = {
+            chooser = false
+            screenshotPicker.launch(arrayOf("image/*"))
+        },
     )
     if (portal) return AcademicPortalDialog(
         onClose = { portal = false },

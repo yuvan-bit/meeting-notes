@@ -159,3 +159,8 @@
 - 已把原有一次性管理员邀请码升级为“限额邀请码 + 邀请人归属 + 自助邀请”：管理员 CLI 可 `--uses 1..20` 多次、`--count 1..50` 批量、`--note` 备注、`list-invites` 查状态、`revoke-invite --id` 撤销；已配对账号可调用 `GET/POST /api/v1/accounts/invites` 与 `DELETE /api/v1/accounts/invites/{id}`，同时最多 3 个可用码、24 小时最多生成 5 个，单码 7 天有效；每次成功注册写 `account_invite_uses`（含邀请人归属），只存码哈希；旧邀请码和邮箱绑定/认领语义保持兼容。
 - 安卓在标准与剖象“账号资料”都加了“邀请同学”入口和弹窗（生成、一次性展示、复制/分享、列表、二次确认撤销），创建结果脱敏；版本 0.4.24/code34 已构建并发布，APK SHA-256 `0fe0f8c1d4beba77b00ea06c988663e864247d7824507d310f796c1c4d472304`（33,026,971 bytes）；服务端候选 `20261221-invites2` 已激活（含原子批量签发修复），备份/回滚路径与验证数字见 `HANDOFF_2026-12-20.md` §31。
 - 未完成：无 ADB 真机，未验收“邀请同学”界面交互、真实邀请码注册和撤销；全量服务端测试在 Windows 上有 18 项文件锁/符号链接类既有失败（与本轮无邀请码相关）；下一步先真机走“生成→同学注册→列表已用完→撤销”，并只记录脱敏状态，不记录邀请码/邮箱/密码/验证码。
+
+## 2026-12-22 教务页面超时提示与截图降级（0.4.25）
+
+- 武汉城市学院 `jw.wic.edu.cn` 在手机 WebView 与 ECS 直连均连接超时（119.36.87.8，80/443），非 App 策略问题；`AcademicWebPortalDialog` 区分 DNS/连接/超时提示（提示校园网或 VPN），错误下方新增“用浏览器打开”“改用截图导入”，后者经 `AcademicImportDialog.onUseScreenshot` 直接拉起截图选择器。
+- Android JVM 774 项 0 失败 0 错误 7 跳过；Release **0.4.25 / code35 / arm64**，33,030,959 bytes，SHA-256 `d946e7289010a0fe7368e12be4970b93139b404936a207a7b22aaafd0b496f9d`，已发布且公网下载校验一致；旧 code34 备份 `/var/backups/meeting-notes/apk-code34-before-portal-help-20261222`；服务端未改（线上 `20261221-invites2` 已包含高亮刷新接口）。无 ADB 设备未实机验证。详情见 `HANDOFF_2026-12-20.md` §32。

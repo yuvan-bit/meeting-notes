@@ -4,7 +4,9 @@ import com.meetingnotes.app.R
 import com.meetingnotes.app.ui.theme.AdaptiveShape
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.net.http.SslError
 import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
@@ -35,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -78,7 +82,9 @@ internal fun AcademicWebPortalDialog(
     school: AcademicSchool,
     onClose: () -> Unit,
     onTable: (String, String) -> Unit,
+    onUseScreenshot: () -> Unit = {},
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var webView by remember { mutableStateOf<WebView?>(null) }
     var host by remember { mutableStateOf("") }
@@ -127,6 +133,15 @@ internal fun AcademicWebPortalDialog(
         }
         webView = null
         onClose()
+    }
+
+    fun openInBrowser() {
+        val target = webView?.url?.takeIf { it.startsWith("https://") } ?: school.entryUrl
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) {
+            error = "无法打开系统浏览器：${e.message ?: "未知错误"}"
+        }
     }
 
     fun readTable() {
@@ -263,6 +278,27 @@ internal fun AcademicWebPortalDialog(
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
+                if (error.isNotBlank()) {
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        OutlinedButton(
+                            enabled = !reading,
+                            onClick = ::openInBrowser,
+                            modifier = Modifier.heightIn(min = 44.dp),
+                        ) { Text("用浏览器打开") }
+                        TextButton(
+                            enabled = !reading,
+                            onClick = {
+                                closeAndForget()
+                                onUseScreenshot()
+                            },
+                            modifier = Modifier.heightIn(min = 44.dp),
+                        ) { Text("改用截图导入") }
+                    }
+                }
                 if (loading || reading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                     AndroidView(
@@ -345,7 +381,15 @@ internal fun AcademicWebPortalDialog(
                                     override fun onReceivedError(view: WebView, request: WebResourceRequest, webError: WebResourceError) {
                                         if (view === webView && request.isForMainFrame && request.url.toString() == view.url) {
                                             loading = false
-                                            error = WEB_LOAD_FAILED
+                                            error = when (webError.errorCode) {
+                                                WebViewClient.ERROR_HOST_LOOKUP ->
+                                                    "无法解析学校教务网址，请检查当前网络后刷新；也可以改用浏览器打开或截图导入。"
+                                                WebViewClient.ERROR_CONNECT ->
+                                                    "无法连接学校教务服务器。校外访问通常需要校园网或学校 VPN，请切换网络后刷新；也可以改用浏览器或截图导入。"
+                                                WebViewClient.ERROR_TIMEOUT ->
+                                                    "连接学校教务服务器超时。学校系统可能暂时无法从当前网络访问，请切换校园网/VPN 或稍后刷新；也可以改用浏览器打开或截图导入。"
+                                                else -> WEB_LOAD_FAILED
+                                            }
                                         }
                                     }
 
