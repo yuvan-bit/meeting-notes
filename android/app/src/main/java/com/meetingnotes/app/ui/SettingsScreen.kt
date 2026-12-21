@@ -19,6 +19,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -38,6 +40,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -69,6 +72,8 @@ import com.meetingnotes.app.R
 import com.meetingnotes.app.data.MeResponse
 import com.meetingnotes.app.data.ApiException
 import com.meetingnotes.app.data.UiStyle
+import com.meetingnotes.app.data.formatBriefingTimeLabel
+import com.meetingnotes.app.notify.DailyBriefingScheduler
 import com.meetingnotes.app.ui.cutaway.CutawayCaption
 import com.meetingnotes.app.ui.cutaway.CutawayIris
 import com.meetingnotes.app.ui.cutaway.CutawayPalette
@@ -103,6 +108,9 @@ fun SettingsScreen(
     var reloadKey by remember { mutableIntStateOf(0) }
     var confirmUnpair by remember { mutableStateOf(false) }
     var showServerClock by remember { mutableStateOf(false) }
+    var briefingEnabled by remember { mutableStateOf(container.settings.briefingEnabled) }
+    var briefingTime by remember { mutableIntStateOf(container.settings.briefingTimeMinutes) }
+    var showBriefingTime by remember { mutableStateOf(false) }
 
     LaunchedEffect(reloadKey) {
         checking = true
@@ -455,6 +463,52 @@ fun SettingsScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("每日简报", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "AI 每天汇总重要新闻并推送简报；到达时间受系统省电策略影响，可能略有延迟。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = briefingEnabled,
+                            onCheckedChange = { enabled ->
+                                briefingEnabled = enabled
+                                container.settings.briefingEnabled = enabled
+                                if (enabled) DailyBriefingScheduler.schedule(context, briefingTime)
+                                else DailyBriefingScheduler.cancel(context)
+                            },
+                        )
+                    }
+                    if (briefingEnabled) {
+                        OutlinedButton(
+                            onClick = { showBriefingTime = true },
+                            shape = if (cutawayMode) RectangleShape else ButtonDefaults.shape,
+                        ) { Text("推送时间 ${formatBriefingTimeLabel(briefingTime)}") }
+                    } else {
+                        Text(
+                            "简报推送已关闭，仍可在“我的 → 每日简报”手动查看。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = if (cutawayMode) 0.dp else 1.dp),
+                shape = if (cutawayMode) RectangleShape else MaterialTheme.shapes.medium,
+                border = settingsCardBorder,
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text("聊天待办", style = MaterialTheme.typography.titleMedium)
@@ -563,6 +617,34 @@ fun SettingsScreen(
 
     if (showServerClock) {
         ServerClockDialog(container.settings, onDismiss = { showServerClock = false })
+    }
+
+    if (showBriefingTime) {
+        AlertDialog(
+            onDismissRequest = { showBriefingTime = false },
+            shape = if (cutawayMode) RectangleShape else MaterialTheme.shapes.extraLarge,
+            title = { Text("选择每日简报推送时间") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    (0 until 48).forEach { slot ->
+                        val minutes = slot * 30
+                        val selected = minutes == briefingTime
+                        TextButton(
+                            onClick = {
+                                briefingTime = minutes
+                                container.settings.briefingTimeMinutes = minutes
+                                if (container.settings.briefingEnabled) {
+                                    DailyBriefingScheduler.schedule(context, minutes)
+                                }
+                                showBriefingTime = false
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text((if (selected) "✓ " else "") + formatBriefingTimeLabel(minutes)) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showBriefingTime = false }) { Text("取消") } },
+        )
     }
 
     if (confirmUnpair) {

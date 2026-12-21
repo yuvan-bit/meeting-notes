@@ -50,6 +50,7 @@ internal fun CutawayProfileScreen(
     onIdentity: () -> Unit,
     onArchives: () -> Unit,
     onInvite: () -> Unit,
+    onBriefing: () -> Unit,
 ) {
     val ink = MaterialTheme.colorScheme.onBackground
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -141,7 +142,8 @@ internal fun CutawayProfileScreen(
         CutawayProfileIndex("01", "编辑资料", !busy, onEdit)
         CutawayProfileIndex("02", "任务识别身份", !busy, onIdentity)
         CutawayProfileIndex("03", "我的档案", !busy, onArchives)
-        CutawayProfileIndex("04", "邀请同学", !busy, onInvite)
+        CutawayProfileIndex("04", "每日简报", !busy, onBriefing)
+        CutawayProfileIndex("05", "邀请同学", !busy, onInvite)
         CutawayReadingIndex()
     }
 }
@@ -196,7 +198,7 @@ private fun CutawayReadingIndex() {
             .heightIn(min = 60.dp).padding(vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        CutawayCaption("05")
+        CutawayCaption("06")
         Text("每日一读", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
         Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
             if (expanded) "收起每日一读" else "展开每日一读", Modifier.size(22.dp))

@@ -141,6 +141,50 @@ class DeepSeekSummaryProvider:
             return self._uncertain()
         return RemoteResult("succeeded", text=text.strip() + "\n")
 
+    def complete(self, system: str, material: str, *, json_object: bool = False) -> RemoteResult:
+        """One-shot text/JSON completion for server-owned non-transcript material."""
+        if (not isinstance(system, str) or not system.strip() or "\x00" in system or
+                len(system.encode("utf-8")) > 16 * 1024 or
+                not isinstance(material, str) or not material.strip() or "\x00" in material or
+                len(material.encode("utf-8")) > _MAX_INPUT_BYTES):
+            return RemoteResult("failed", error_code="invalid_summary_input")
+        body = {
+            "model": self._model,
+            "messages": [{"role": "system", "content": system},
+                         {"role": "user", "content": material}],
+            "thinking": {"type": "disabled"},
+            "stream": False,
+            "max_tokens": 8192,
+            "temperature": 0.2,
+        }
+        if json_object:
+            body["response_format"] = {"type": "json_object"}
+        reply = self._post_once(json.dumps(body, ensure_ascii=False).encode("utf-8"))
+        if reply.status == 429:
+            return RemoteResult("retry", retry_after=_retry_delay(reply.retry_after),
+                                error_code="summary_rate_limited")
+        if reply.status in {400, 401, 402, 403, 404, 405, 413, 422}:
+            return RemoteResult("failed", error_code="summary_request_rejected")
+        if reply.status is not None and 300 <= reply.status < 400:
+            return RemoteResult("failed", error_code="summary_redirect_blocked")
+        if reply.status != 200:
+            return self._uncertain()
+        try:
+            data = json.loads(reply.body.decode("utf-8"))
+            choices = data["choices"]
+            if not isinstance(choices, list) or len(choices) != 1:
+                return self._uncertain()
+            choice = choices[0]
+            message = choice["message"]
+            text = message["content"]
+            if (choice["finish_reason"] != "stop" or message.get("role") != "assistant" or
+                    message.get("tool_calls") or not isinstance(text, str) or not text.strip() or
+                    "\x00" in text or len(text.encode("utf-8")) > _MAX_OUTPUT_BYTES):
+                return self._uncertain()
+        except (AttributeError, KeyError, TypeError, IndexError, ValueError, UnicodeError, RecursionError):
+            return self._uncertain()
+        return RemoteResult("succeeded", text=text.strip())
+
     def poll(self, task_id: str) -> RemoteResult:
         # Chat completion has no poll operation; never turn a stored ID into a
         # new POST or fabricate a result. No request is made here.

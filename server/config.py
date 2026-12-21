@@ -141,6 +141,8 @@ class Settings:
     summary_model: str = "deepseek-flash"
     summary_timeout_seconds: float = 120.0
     summary_base_url: str = ""
+    daily_briefing_enabled: bool = False
+    daily_briefing_time: str = "07:00"
     ai_provider: str = ""
     ai_base_url: str = "https://apikey.casa/v1"
     ai_bearer_token: str = field(default="", repr=False)
@@ -202,6 +204,12 @@ class Settings:
                     not isinstance(self.email_total_send_cap, int) or
                     not 1 <= self.email_total_send_cap <= 2000):
                 raise ValueError("invalid_email_total_send_cap")
+        if not isinstance(self.daily_briefing_time, str) or not re.fullmatch(
+            r"(?:[01]\d|2[0-3]):[0-5]\d", self.daily_briefing_time
+        ):
+            raise ValueError("invalid_daily_briefing_time")
+        if self.daily_briefing_enabled and self.summary_provider not in {"deepseek", "responses"}:
+            raise ValueError("invalid_daily_briefing_configuration")
         if not self.summary_provider:
             return
         if (not isinstance(self.summary_api_key, str) or not self.summary_api_key or
@@ -293,6 +301,8 @@ class Settings:
             email_daily_send_cap=_int_env("MEETING_EMAIL_DAILY_SEND_CAP", 150),
             email_total_send_cap=_int_env("MEETING_EMAIL_TOTAL_SEND_CAP", 0),
             worker_token=os.environ.get("MEETING_WORKER_TOKEN", "").strip(),
+            daily_briefing_enabled=_bool_env("MEETING_DAILY_BRIEFING_ENABLED", False),
+            daily_briefing_time=(os.environ.get("MEETING_DAILY_BRIEFING_TIME", "07:00").strip() or "07:00"),
             **shared_ai,
             **summary,
             **transcription,

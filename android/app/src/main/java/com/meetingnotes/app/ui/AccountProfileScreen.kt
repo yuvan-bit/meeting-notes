@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
@@ -60,6 +61,7 @@ fun AccountProfileScreen(
     onBack: (() -> Unit)? = null,
     onOpenSettings: () -> Unit = {},
     onOpenArchives: () -> Unit = {},
+    onOpenBriefing: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as MeetingApp).container
@@ -270,6 +272,7 @@ fun AccountProfileScreen(
                     onIdentity = { showPersonal = true },
                     onArchives = onOpenArchives,
                     onInvite = { showInvites = true },
+                    onBriefing = onOpenBriefing,
                 )
             } else {
             Column(
@@ -332,6 +335,13 @@ fun AccountProfileScreen(
                 description = "生成邀请码，邀请同学注册聆序",
                 enabled = !busy,
                 onClick = { showInvites = true },
+            )
+            ProfileLinkButton(
+                icon = { Icon(Icons.AutoMirrored.Filled.Article, contentDescription = null) },
+                title = "每日简报",
+                description = "AI 汇总每日要闻，可查看历史简报与原文",
+                enabled = !busy,
+                onClick = onOpenBriefing,
             )
             DailyReadingCard()
             }

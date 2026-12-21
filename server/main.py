@@ -39,8 +39,9 @@ from .personal_semesters import init_personal_semesters
 from .organization import init_organization, router as organization_router
 from .recording_clock import router as recording_clock_router
 from .note_enhancements import init_note_enhancements
-from .routers import note_enhancements
+from .routers import note_enhancements, briefings
 from .providers.note_ai import configured_note_ai
+from .daily_briefing import init_daily_briefings
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -54,6 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     init_personal_semesters(settings.db_path)
     init_organization(settings.db_path)
     init_note_enhancements(settings.db_path)
+    init_daily_briefings(settings.db_path)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -130,6 +132,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(recording_clock_router, prefix="/api/v1")
     app.include_router(organization_router, prefix="/api/v1")
     app.include_router(note_enhancements.router, prefix="/api/v1")
+    app.include_router(briefings.router, prefix="/api/v1")
 
     @app.get("/")
     def root():

@@ -164,3 +164,10 @@
 
 - 武汉城市学院 `jw.wic.edu.cn` 在手机 WebView 与 ECS 直连均连接超时（119.36.87.8，80/443），非 App 策略问题；`AcademicWebPortalDialog` 区分 DNS/连接/超时提示（提示校园网或 VPN），错误下方新增“用浏览器打开”“改用截图导入”，后者经 `AcademicImportDialog.onUseScreenshot` 直接拉起截图选择器。
 - Android JVM 774 项 0 失败 0 错误 7 跳过；Release **0.4.25 / code35 / arm64**，33,030,959 bytes，SHA-256 `d946e7289010a0fe7368e12be4970b93139b404936a207a7b22aaafd0b496f9d`，已发布且公网下载校验一致；旧 code34 备份 `/var/backups/meeting-notes/apk-code34-before-portal-help-20261222`；服务端未改（线上 `20261221-invites2` 已包含高亮刷新接口）。无 ADB 设备未实机验证。详情见 `HANDOFF_2026-12-20.md` §32。
+
+## 2026-12-22 每日新闻简报（0.4.26 / code36）
+
+- 新增“每日简报”：服务端 `server/news_feeds.py` 抓取 11 个公开 RSS 源（中国新闻网 6 个栏目、IT之家、钛媒体、量子位、Solidot、少数派），`server/daily_briefing.py` 每天北京时间 07:00（`MEETING_DAILY_BRIEFING_TIME`）用现有 `responses`/`gpt-6.1-sol` 生成 6 栏目简报（最多 18 条，ID/链接仅来自抓取结果），存入 `daily_briefings`/`daily_briefing_runs`；设备鉴权接口 `GET /api/v1/briefings/latest`、`/api/v1/briefings?limit=`、`/api/v1/briefings/{date}`；CLI `briefing-generate`/`briefing-list`。已真实生成 2026-12-22 简报（13 条、4 类来源、11/11 源成功）。
+- 安卓：`data/DailyBriefing.kt`、`DailyBriefingStore`（归属隔离离线缓存）、`DailyBriefingWorker`/`DailyBriefingScheduler`（WorkManager 每日拉取并按日期去重通知）、通知渠道“每日简报”与点击直达 `briefing` 路由；个人主页（标准与剖象）新增“每日简报”入口，`DailyBriefingScreen` 支持历史日期、要点、栏目与原文外链；设置页新增开关与 30 分钟刻度推送时间（默认开、07:30）。
+- 验证与发布：服务端新增 12 项 + 相关专项 61 项通过；安卓 JVM 782 项（781 通过、1 原有跳过、0 失败），lint 0 errors/12 warnings；Release 0.4.26/code36 33,069,627 bytes，SHA-256 `749011c16965eb9a117e9aa59b621fd598aff7ba848dfce10c96028bb688ed19` 已发布；服务端候选 `20261222-briefing` 已激活，备份/回滚见 `HANDOFF_2026-12-20.md` §33。
+- 未完成：无 ADB 真机，未验收 0.4.26 界面、通知弹出与原文跳转；首次自动定时生成尚未实际发生（当天简报为手动生成，预计 2026-12-23 07:00 首次自动运行）。下一步真机确认“我的 → 每日简报”内容与设置页时间选择，并观察一次 07:00 后 dispatcher 自动生成与 07:30 通知；国产 ROM 若延迟，需引导用户放开后台限制。

@@ -159,6 +159,19 @@ class ApiClient internal constructor(private val settings: SettingsStore, privat
         request("/api/v1/accounts/invites/${encodePathSegment(inviteId)}", method = "DELETE")
     }
 
+    suspend fun latestBriefing(): DailyBriefing? =
+        json.decodeFromString<BriefingResponse>(request("/api/v1/briefings/latest")).briefing
+
+    suspend fun listBriefings(limit: Int = 14): List<BriefingSummary> =
+        json.decodeFromString<BriefingListResponse>(
+            request("/api/v1/briefings?limit=${limit.coerceIn(1, 30)}"),
+        ).briefings
+
+    suspend fun briefingByDate(date: String): DailyBriefing? =
+        json.decodeFromString<BriefingResponse>(
+            request("/api/v1/briefings/${encodePathSegment(date)}"),
+        ).briefing
+
     private suspend fun accountRequest(
         serverUrl: String, path: String, body: String, sessionToken: String? = null,
         expectedStatus: Int? = null,

@@ -14,6 +14,7 @@ from .organization import init_organization, reclassify_once
 from .personal_semesters import init_personal_semesters
 from .personal_sync import init_personal_sync
 from .note_enhancements import init_note_enhancements
+from .daily_briefing import init_daily_briefings, maybe_schedule_daily_briefing
 
 
 def build_providers(settings: Settings) -> dict[str, Provider]:
@@ -65,6 +66,7 @@ def main() -> None:
     init_personal_semesters(settings.db_path)
     init_organization(settings.db_path)
     init_note_enhancements(settings.db_path)
+    init_daily_briefings(settings.db_path)
     stop = threading.Event()
     signal.signal(signal.SIGTERM,lambda *_:stop.set())
     signal.signal(signal.SIGINT,lambda *_:stop.set())
@@ -74,6 +76,7 @@ def main() -> None:
         try:
             worked = dispatch_once(settings,providers)
             worked = reclassify_once(settings) or worked
+            maybe_schedule_daily_briefing(settings)
         except Exception:
             logging.error("Dispatcher iteration failed; pending work remains durable.")
             worked = False

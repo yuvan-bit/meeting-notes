@@ -60,7 +60,7 @@ import com.meetingnotes.app.MeetingApp
 import com.meetingnotes.app.course.SemesterScreen
 
 @Composable
-fun AppRoot(taskLink: String?, consumeLink: () -> Unit) {
+fun AppRoot(taskLink: String?, openBriefing: Boolean = false, consumeLink: () -> Unit) {
     val context = LocalContext.current
     val container = (context.applicationContext as MeetingApp).container
     val paired by container.settings.authenticationState.collectAsState()
@@ -71,7 +71,7 @@ fun AppRoot(taskLink: String?, consumeLink: () -> Unit) {
             onPaired = {},
         )
     } else {
-        MainScaffold(taskLink, consumeLink, onUnpaired = { container.settings.clearPairing() })
+        MainScaffold(taskLink, openBriefing, consumeLink, onUnpaired = { container.settings.clearPairing() })
     }
 }
 
@@ -97,7 +97,12 @@ private val captureTabs = listOf(
 )
 
 @Composable
-private fun MainScaffold(taskLink: String?, consumeLink: () -> Unit, onUnpaired: () -> Unit) {
+private fun MainScaffold(
+    taskLink: String?,
+    openBriefing: Boolean,
+    consumeLink: () -> Unit,
+    onUnpaired: () -> Unit,
+) {
     val context = LocalContext.current
     val container = (context.applicationContext as MeetingApp).container
     val captureMode = container.settings.deviceKind == "capture"
@@ -115,7 +120,7 @@ private fun MainScaffold(taskLink: String?, consumeLink: () -> Unit, onUnpaired:
     val selectedTabRoute = when (currentRoute) {
         "note/{jobId}" -> "notes"
         "todo/{todoId}", "todo-edit", "todo-edit/{todoId}" -> "todos"
-        "archives", "settings", "design", "recording/{recordingId}" -> "profile"
+        "archives", "settings", "design", "recording/{recordingId}", "briefing" -> "profile"
         "diagnostics" -> if (captureMode) "capture" else "profile"
         else -> currentRoute
     }
@@ -125,6 +130,12 @@ private fun MainScaffold(taskLink: String?, consumeLink: () -> Unit, onUnpaired:
             navController.navigate("todos") { launchSingleTop = true }
             val item = container.todoStore.items().firstOrNull { it.reminderKey == taskLink }
             if (item != null) navController.navigate("todo/" + item.id)
+            consumeLink()
+        }
+    }
+    LaunchedEffect(openBriefing) {
+        if (openBriefing) {
+            navController.navigate("briefing") { launchSingleTop = true }
             consumeLink()
         }
     }
@@ -301,7 +312,11 @@ private fun MainScaffold(taskLink: String?, consumeLink: () -> Unit, onUnpaired:
                             AccountProfileScreen(
                                 onOpenSettings = { navController.navigate("settings") { launchSingleTop = true } },
                                 onOpenArchives = { navController.navigate("archives") },
+                                onOpenBriefing = { navController.navigate("briefing") },
                             )
+                        }
+                        composable("briefing") {
+                            DailyBriefingScreen(onBack = { navController.popBackStack() })
                         }
                         composable("archives") {
                             ArchivesScreen(

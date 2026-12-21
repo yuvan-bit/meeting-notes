@@ -20,6 +20,7 @@ import com.meetingnotes.app.capture.CaptureUploadScheduler
 import com.meetingnotes.app.course.CourseUiPreviewScreen
 import com.meetingnotes.app.course.AcademicPortalDialog
 import com.meetingnotes.app.data.LocalRecording
+import com.meetingnotes.app.notify.DailyBriefingScheduler
 import com.meetingnotes.app.notify.DailyDigestScheduler
 import com.meetingnotes.app.sync.ChatMaintenanceScheduler
 import com.meetingnotes.app.sync.TodoSyncScheduler
@@ -35,11 +36,15 @@ class MainActivity : ComponentActivity() {
 
     private var lastWarmupMs = 0L
     private val taskLink = androidx.compose.runtime.mutableStateOf<String?>(null)
+    private val openBriefing = androidx.compose.runtime.mutableStateOf(false)
     private val courseScenario = androidx.compose.runtime.mutableStateOf("week")
 
     private fun receiveTask(intent: android.content.Intent?) {
         if (intent?.action == com.meetingnotes.app.personal.Reminders.OPEN) {
             taskLink.value = intent.data?.lastPathSegment.orEmpty()
+            intent.action = android.content.Intent.ACTION_MAIN
+        } else if (intent?.action == Notifications.OPEN_BRIEFING) {
+            openBriefing.value = true
             intent.action = android.content.Intent.ACTION_MAIN
         }
     }
@@ -70,7 +75,10 @@ class MainActivity : ComponentActivity() {
                     } else if (BuildConfig.COURSE_UI_PREVIEW) {
                         androidx.compose.runtime.key(courseScenario.value) { CourseUiPreviewScreen(courseScenario.value) }
                     } else {
-                        AppRoot(taskLink.value) { taskLink.value = null }
+                        AppRoot(taskLink.value, openBriefing.value) {
+                            taskLink.value = null
+                            openBriefing.value = false
+                        }
                     }
                 }
             }
@@ -98,6 +106,11 @@ class MainActivity : ComponentActivity() {
             DailyDigestScheduler.schedule(this)
         } else {
             DailyDigestScheduler.cancel(this)
+        }
+        if (container.settings.briefingEnabled) {
+            DailyBriefingScheduler.schedule(this, container.settings.briefingTimeMinutes)
+        } else {
+            DailyBriefingScheduler.cancel(this)
         }
         if (container.settings.isPaired) {
             lifecycleScope.launch(Dispatchers.IO) { com.meetingnotes.app.personal.Reminders.reconcile(applicationContext, true) }

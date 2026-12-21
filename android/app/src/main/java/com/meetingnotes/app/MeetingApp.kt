@@ -2,7 +2,9 @@ package com.meetingnotes.app
 
 import android.Manifest
 import android.app.Application
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationChannelCompat
@@ -10,6 +12,9 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.meetingnotes.app.data.ApiClient
+import com.meetingnotes.app.data.DailyBriefing
+import com.meetingnotes.app.data.DailyBriefingStore
+import com.meetingnotes.app.data.formatBriefingDateLabel
 import com.meetingnotes.app.data.NoteCache
 import com.meetingnotes.app.data.RecordingStore
 import com.meetingnotes.app.data.SettingsStore
@@ -27,6 +32,7 @@ import com.meetingnotes.app.course.SemesterPublicationController
 import com.meetingnotes.app.course.SettingsSemesterOwnerAccess
 import com.meetingnotes.app.course.AtomicRecordingCourseAssociationStorage
 import com.meetingnotes.app.course.RecordingCourseAssociationStore
+import com.meetingnotes.app.notify.DailyBriefingScheduler
 import com.meetingnotes.app.notify.DailyDigestScheduler
 import com.meetingnotes.app.personal.AtomicPersonalProfileStorage
 import com.meetingnotes.app.personal.PersonalProfileStore
@@ -62,6 +68,7 @@ class AppContainer(context: Context) {
         SettingsSemesterOwnerAccess(settings), semesterLocalStore,
     )
     val api = ApiClient(settings)
+    val dailyBriefingStore = DailyBriefingStore(context, settings)
     val recordingClock = com.meetingnotes.app.data.RecordingClock(settings)
     val recordings = RecordingStore(context)
     val noteCache = NoteCache(context)
@@ -139,6 +146,11 @@ class MeetingApp : Application() {
         if (container.settings.digestEnabled) {
             DailyDigestScheduler.schedule(this)
         }
+        if (container.settings.briefingEnabled) {
+            DailyBriefingScheduler.schedule(this, container.settings.briefingTimeMinutes)
+        } else {
+            DailyBriefingScheduler.cancel(this)
+        }
         TodoPushListener.start(this)
     }
 }
@@ -148,10 +160,13 @@ object Notifications {
     const val CHANNEL_UPLOAD = "upload"
     const val CHANNEL_DIGEST = "todo_digest"
     const val CHANNEL_TODO_PUSH = "todo_push"
+    const val CHANNEL_BRIEFING = "daily_briefing"
+    const val OPEN_BRIEFING = "com.meetingnotes.app.OPEN_BRIEFING"
     const val RECORDING_ID = 1001
     const val UPLOAD_ID = 1002
     const val STATUS_ID = 1003
     const val DIGEST_ID = 1004
+    const val BRIEFING_ID = 1005
 
     fun createChannels(context: Context) {
         val manager = NotificationManagerCompat.from(context)
@@ -184,6 +199,53 @@ object Notifications {
                 .setName("待办更新")
                 .setDescription("手机和电脑识别出的个人待办")
                 .build()
+        )
+        manager.createNotificationChannel(
+            NotificationChannelCompat.Builder(
+                CHANNEL_BRIEFING,
+                NotificationManagerCompat.IMPORTANCE_DEFAULT,
+            )
+                .setName("每日简报")
+                .setDescription("每天推送 AI 汇总的新闻简报")
+                .build()
+        )
+    }
+
+    fun briefing(context: Context, briefing: DailyBriefing): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        val body = buildString {
+            append(briefing.overview)
+            briefing.keyPoints.take(3).forEach { point ->
+                if (point.isNotBlank()) append("\n· ").append(point)
+            }
+        }
+        val pending = briefingOpen(context)
+        val notification = NotificationCompat.Builder(context, CHANNEL_BRIEFING)
+            .setSmallIcon(R.drawable.ic_mic)
+            .setContentTitle("每日简报 · ${formatBriefingDateLabel(briefing.date)}")
+            .setContentText(briefing.headline.ifBlank { briefing.overview })
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+            .build()
+        return runCatching {
+            NotificationManagerCompat.from(context).notify(BRIEFING_ID, notification)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun briefingOpen(context: Context): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).setAction(OPEN_BRIEFING)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        return PendingIntent.getActivity(
+            context, 1221, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
     }
 

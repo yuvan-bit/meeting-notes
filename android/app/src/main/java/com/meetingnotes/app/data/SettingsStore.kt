@@ -150,6 +150,27 @@ class SettingsStore internal constructor(
             prefs.edit().putBoolean(KEY_URGENT, value).apply()
         }
 
+    var briefingEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BRIEFING_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_BRIEFING_ENABLED, value).apply()
+        }
+
+    var briefingTimeMinutes: Int
+        get() {
+            val stored = prefs.getInt(KEY_BRIEFING_TIME, DEFAULT_BRIEFING_TIME_MINUTES)
+            return if (stored in 0 until 24 * 60) stored else DEFAULT_BRIEFING_TIME_MINUTES
+        }
+        set(value) {
+            prefs.edit().putInt(KEY_BRIEFING_TIME, value.coerceIn(0, 24 * 60 - 1)).apply()
+        }
+
+    var lastBriefingNotifiedDate: String
+        get() = prefs.getString(KEY_BRIEFING_NOTIFIED, "").orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_BRIEFING_NOTIFIED, value.take(10)).apply()
+        }
+
     fun setUiStyle(style: UiStyle) {
         prefs.edit().putString(KEY_UI_STYLE, style.storageValue).apply()
         mutableUiStyleState.value = style
@@ -272,6 +293,7 @@ class SettingsStore internal constructor(
             .remove(KEY_SOURCE_SYNC)
             .remove(KEY_CAPTURE_SINCE)
             .remove(KEY_CHAT_CAPTURE)
+            .remove(KEY_BRIEFING_NOTIFIED)
             .apply()
         mutableAuthenticationState.value = false
     }
@@ -288,6 +310,9 @@ class SettingsStore internal constructor(
         private const val KEY_CHAT_CAPTURE = "chat_capture_enabled"
         private const val KEY_CAPTURE_SINCE = "capture_since_ms"
         private const val KEY_DIGEST = "todo_digest_enabled"
+        private const val KEY_BRIEFING_ENABLED = "daily_briefing_enabled"
+        private const val KEY_BRIEFING_TIME = "daily_briefing_time_minutes"
+        private const val KEY_BRIEFING_NOTIFIED = "daily_briefing_notified_date"
         private const val KEY_URGENT = "todo_urgent_enabled"
         private const val KEY_UI_STYLE = "ui_style"
         private const val KEY_EXTRA_PACKAGES = "chat_extra_packages"

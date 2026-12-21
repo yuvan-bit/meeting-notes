@@ -13,6 +13,7 @@ from .cleanup import cleanup
 from .config import Settings
 from .db import LEGACY_USER_ID, connect, init_db
 from .pairing import issue_pairing_code, revoke_device
+from .daily_briefing import init_daily_briefings, list_briefings, run_daily_briefing
 from .processing import init_processing
 from .utils import human_bytes
 
@@ -22,6 +23,7 @@ def _settings() -> Settings:
     settings.ensure_dirs()
     init_db(settings.db_path)
     init_processing(settings.db_path)
+    init_daily_briefings(settings.db_path)
     return settings
 
 
@@ -204,6 +206,38 @@ def _revoke(settings: Settings, device_id: str) -> int:
     return 0 if ok else 1
 
 
+def _briefing_generate(settings: Settings, day: str | None) -> int:
+    result = run_daily_briefing(settings, day=day)
+    if result.get("ok"):
+        print(f"每日简报已生成：{result['day']} · {result['headline']}")
+        print(
+            f"条目 {result['item_count']} 条，来源 {result['source_count']} 类；"
+            f"新闻源成功 {result.get('feeds_ok', 0)} 个、失败 {result.get('feeds_failed', 0)} 个。"
+        )
+        return 0
+    print(f"每日简报生成失败：{result.get('error_code')}（日期 {result.get('day')}）")
+    if result.get("retry"):
+        print("该错误会在冷却后自动重试。")
+    return 1
+
+
+def _briefing_list(settings: Settings, limit: int) -> int:
+    conn = connect(settings.db_path)
+    try:
+        rows = list_briefings(conn, limit)
+    finally:
+        conn.close()
+    if not rows:
+        print("暂无每日简报")
+        return 0
+    for row in rows:
+        print(
+            f"{row['date']}  {row['headline']}  "
+            f"({row['item_count']} 条，生成于 {row['generated_at']})"
+        )
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="聆序云端运维工具")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -232,6 +266,10 @@ def main() -> int:
     sub.add_parser("list-devices", help="列出设备")
     revoke = sub.add_parser("revoke-device", help="撤销设备令牌")
     revoke.add_argument("device_id")
+    briefing = sub.add_parser("briefing-generate", help="立即生成指定日期的每日简报（默认今天）")
+    briefing.add_argument("--date", help="简报日期 YYYY-MM-DD（北京时间），默认当天")
+    briefing_list = sub.add_parser("briefing-list", help="列出最近的每日简报")
+    briefing_list.add_argument("--limit", type=int, default=14, help="最多显示条数（1至30）")
     publish = sub.add_parser("publish-apk", help="发布安卓安装包供客户端更新")
     publish.add_argument("apk")
     publish.add_argument("--version-code", type=int, required=True)
@@ -264,6 +302,10 @@ def main() -> int:
         return _list_devices(settings)
     if args.command == "revoke-device":
         return _revoke(settings, args.device_id)
+    if args.command == "briefing-generate":
+        return _briefing_generate(settings, args.date)
+    if args.command == "briefing-list":
+        return _briefing_list(settings, args.limit)
     if args.command == "publish-apk":
         return _publish_apk(settings, args)
     parser.error("未知命令")
