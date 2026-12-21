@@ -134,3 +134,9 @@
 - 新 UI：底部圆角悬浮卡、可展开原文引用、用户问题气泡、AI 流式回答、Markwon 正文渲染、独立代码块卡片与一键复制（整段回答/单代码块）、胶囊输入框、IME 发送、自动跟随滚动、中文错误提示与流式代码未闭合处理（解析器 `NoteAnswerMarkdown.kt` + 5 项单测）。Android JVM 全量 755 项 0 失败 0 错误 7 跳过。
 - 新 Release **0.4.20 / code30 / arm64**，32,939,148 bytes，SHA-256 `8e3d18e3c4170a3b4fef67944629c83979e1ed1a63a0e14d28d4ac2a2845b0eb`，已发布且公网下载逐字节一致；旧 code29 备份 `/var/backups/meeting-notes/apk-code29-before-askui-20261221`。未部署服务端（无后端改动）。
 - 未完成：真机未连接，未做实机安装和 UI/键盘/剪贴板走查；真机连接后安装 0.4.20 并核对 code30，验证正文高亮点按、下方卡片入口、流式输出不消失、代码块与一键复制。详情见 `HANDOFF_2026-12-20.md` §27。
+
+## 2026-12-21 更新弹窗与问 AI 409 修复（0.4.21）
+
+- 更新提示：移除 `AppRoot` 顶部横幅（“更新”只跳设置，设置页点击无反应），新增 `ui/AppUpdateDialog.kt` 在进入主页面（含设置）时自动弹出；弹出框内直接“立即更新”下载并显示进度，完成后变“安装更新”，权限/错误提示在框内，下载中禁关；控制器增加 `startDownload()`（应用级协程，不随页面取消）并在 `ON_RESUME` 重新检查更新；设置页下载按钮改用 `startDownload()`。
+- 问 AI 409：旧草稿保存了上一次 `uncertain` 请求的 `requestId`，0.4.20 同问题复用导致服务端固定 409。修复为每次发送新 UUID，仅本次弹窗内的不确定网络错误（状态 0/502）才允许重试复用该 id；复用 id 遇 409 时清除标记并提示再点一次，下一次用新 id。已用服务端真实高亮/“举个例子”验证 `ResponsesNoteAi` 当前返回 197 字 Markdown 答案，网关可用。
+- Release **0.4.21 / code31 / arm64**，32,946,420 bytes，SHA-256 `9b5ec886751868cbabee854cd0fa024d2bd24391040bb76b8a8fdedeaecb5909`，已发布；本机公网下载逐字节一致；旧 code30 备份 `/var/backups/meeting-notes/apk-code30-before-updatefix-20261221`；JVM 755 项 0 失败 0 错误 7 跳过；未改服务端。详情见 `HANDOFF_2026-12-20.md` §28。

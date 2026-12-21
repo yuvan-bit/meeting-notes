@@ -50,8 +50,8 @@ android {
         applicationId = "com.meetingnotes.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "0.4.20"
+        versionCode = 31
+        versionName = "0.4.21"
         buildConfigField("String", "PUBLIC_BASE_URL", "\"${publicBaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField(
             "boolean",

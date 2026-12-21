@@ -30,17 +30,23 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.launch
 import com.meetingnotes.app.data.UiStyle
 import com.meetingnotes.app.ui.cutaway.CutawayNavigation
 import com.meetingnotes.app.ui.cutaway.CutawayNavItem
@@ -101,6 +107,8 @@ private fun MainScaffold(taskLink: String?, consumeLink: () -> Unit, onUnpaired:
     val tabs = if (captureMode) captureTabs else standardTabs
     val updateState by container.updates.state.collectAsState()
     var dismissedVersion by rememberSaveable { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val checkScope = rememberCoroutineScope()
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -123,6 +131,13 @@ private fun MainScaffold(taskLink: String?, consumeLink: () -> Unit, onUnpaired:
 
     LaunchedEffect(Unit) {
         container.updates.check()
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) checkScope.launch { container.updates.check() }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(container.settings.localDataOwnerScope) {
         container.recordingClock.refresh()
@@ -222,48 +237,6 @@ private fun MainScaffold(taskLink: String?, consumeLink: () -> Unit, onUnpaired:
                         .weight(1f)
                         .fillMaxHeight(),
                 ) {
-                    val release = updateState.release
-                    if (
-                        release != null &&
-                        updateState.apk == null &&
-                        release.versionCode != dismissedVersion
-                    ) {
-                        Card(
-                            modifier = Modifier
-                                .widthIn(max = 1080.dp)
-                                .fillMaxWidth()
-                                .align(Alignment.CenterHorizontally)
-                                .padding(start = 18.dp, end = 18.dp, top = 12.dp),
-                            shape = MaterialTheme.shapes.medium,
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            ),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp, top = 10.dp, end = 8.dp, bottom = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        "发现新版本 ${release.versionName}",
-                                        style = MaterialTheme.typography.titleSmall,
-                                    )
-                                    Text(
-                                        "可在设置中下载并安装",
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
-                                TextButton(onClick = { navController.navigate("settings") { launchSingleTop = true } }) {
-                                    Text("更新")
-                                }
-                                TextButton(onClick = { dismissedVersion = release.versionCode }) {
-                                    Text("稍后")
-                                }
-                            }
-                        }
-                    }
                     NavHost(
                         navController = navController,
                         startDestination = if (captureMode) "todos" else "record",
@@ -363,6 +336,17 @@ private fun MainScaffold(taskLink: String?, consumeLink: () -> Unit, onUnpaired:
                     }
                 }
             }
+        }
+
+        val pendingRelease = updateState.release
+        if (pendingRelease != null && pendingRelease.versionCode != dismissedVersion) {
+            AppUpdateDialog(
+                release = pendingRelease,
+                state = updateState,
+                onDismiss = { dismissedVersion = pendingRelease.versionCode },
+                onUpdate = { container.updates.startDownload() },
+                onInstall = { container.updates.install() },
+            )
         }
     }
 }

@@ -9,8 +9,13 @@ import com.meetingnotes.app.BuildConfig
 import com.meetingnotes.app.data.ApiClient
 import com.meetingnotes.app.data.AppRelease
 import com.meetingnotes.app.data.SettingsStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.io.File
 
 data class UpdateState(
@@ -30,22 +35,28 @@ class UpdateController(
 ) {
     private val _state = MutableStateFlow(UpdateState())
     val state = _state.asStateFlow()
+    private val downloadScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     suspend fun check() {
-        if (!settings.isPaired || _state.value.checking || _state.value.downloading) return
-        val previous = _state.value
+        val current = _state.value
+        if (!settings.isPaired || current.checking || current.downloading) return
+        val previous = current
         _state.value = previous.copy(checking = true, error = null)
         try {
             val release = api.latestApp()
+            val latest = _state.value
             val newer = release != null && release.versionCode > BuildConfig.VERSION_CODE
-            val downloadedSame = release != null && previous.release?.versionCode == release.versionCode
-            _state.value = previous.copy(
+            val downloadedSame = release != null && latest.release?.versionCode == release.versionCode
+            _state.value = latest.copy(
                 checking = false,
                 checked = true,
                 release = if (newer) release else null,
-                apk = if (downloadedSame) previous.apk else null,
+                apk = if (downloadedSame) latest.apk else null,
                 error = null,
             )
+        } catch (e: CancellationException) {
+            _state.value = previous.copy(checking = false)
+            throw e
         } catch (e: Exception) {
             _state.value = previous.copy(
                 checking = false,
@@ -54,10 +65,17 @@ class UpdateController(
         }
     }
 
+    /** Download runs in an app-level scope so leaving the dialog or screen cannot cancel an update. */
+    fun startDownload() {
+        if (_state.value.downloading || _state.value.release == null) return
+        downloadScope.launch { download() }
+    }
+
     suspend fun download() {
         val release = _state.value.release ?: return
-        if (_state.value.downloading || _state.value.checking) return
-        _state.value = _state.value.copy(
+        if (_state.value.downloading) return
+        val started = _state.value
+        _state.value = started.copy(
             downloading = true,
             progress = 0f,
             apk = null,
@@ -75,6 +93,9 @@ class UpdateController(
                 _state.value = _state.value.copy(progress = progress)
             }
             _state.value = _state.value.copy(downloading = false, progress = 1f, apk = apk)
+        } catch (e: CancellationException) {
+            _state.value = started.copy(downloading = false, progress = 0f, error = null)
+            throw e
         } catch (e: Exception) {
             _state.value = _state.value.copy(
                 downloading = false,

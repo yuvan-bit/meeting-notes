@@ -396,7 +396,7 @@ fun SettingsScreen(
                                 enabled = !updateState.checking,
                                 onClick = {
                                     installNotice = null
-                                    scope.launch { container.updates.download() }
+                                    container.updates.startDownload()
                                 },
                                 shape = if (cutawayMode) RectangleShape else ButtonDefaults.shape,
                             ) {

@@ -161,6 +161,8 @@ fun NoteAiAskOverlay(
     var submittedQuestion by remember(stateKey) { mutableStateOf("") }
     var streamingText by remember(stateKey) { mutableStateOf("") }
     var busy by remember(stateKey) { mutableStateOf(false) }
+    var retryRequestId by remember(stateKey) { mutableStateOf("") }
+    var retryQuestion by remember(stateKey) { mutableStateOf("") }
     var error by remember(stateKey) {
         mutableStateOf(initial.exceptionOrNull()?.let { "原提问草稿无法读取，已保留原文件；本次提问会重新保存草稿。" })
     }
@@ -246,15 +248,20 @@ fun NoteAiAskOverlay(
             error = "本机存储不可用，无法保存提问，请稍后重试。"
             return
         }
-        val sameQuestion = draft.highlightId == target.highlightId &&
-            draft.revision == target.revision && draft.question == trimmed && draft.requestId.isNotBlank()
+        val canReuse = retryRequestId.isNotBlank() && retryQuestion == trimmed
+        val usedReusedId = canReuse
         val prepared = draft.copy(
             highlightId = target.highlightId,
             revision = target.revision,
             question = trimmed,
-            requestId = if (sameQuestion) draft.requestId else UUID.randomUUID().toString(),
+            // Draft request ids from earlier failed attempts may belong to an "uncertain"
+            // server row that always answers 409. Only reuse an id for a transient retry
+            // made in this open dialog; every other send gets a fresh idempotency key.
+            requestId = if (canReuse) retryRequestId else UUID.randomUUID().toString(),
             answer = null,
         )
+        retryRequestId = ""
+        retryQuestion = ""
         busy = true
         error = null
         streamingText = ""
@@ -284,7 +291,16 @@ fun NoteAiAskOverlay(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = askErrorMessage(e)
+                val ambiguous = e is NoteEnhancementException && e.status in setOf(0, 502)
+                if (ambiguous) {
+                    retryRequestId = prepared.requestId
+                    retryQuestion = trimmed
+                }
+                error = if (e is NoteEnhancementException && e.status == 409 && usedReusedId) {
+                    "上次请求的结果尚未确认，已准备好重新发送；请再点一次发送。"
+                } else {
+                    askErrorMessage(e)
+                }
                 if (saved) {
                     draft = prepared
                     onDraftUpdated()
