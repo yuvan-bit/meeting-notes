@@ -50,7 +50,6 @@ internal fun CutawayProfileScreen(
     onIdentity: () -> Unit,
     onArchives: () -> Unit,
     onInvite: () -> Unit,
-    onBriefing: () -> Unit,
 ) {
     val ink = MaterialTheme.colorScheme.onBackground
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -63,7 +62,7 @@ internal fun CutawayProfileScreen(
             if (onBack != null) IconButton(onClick = onBack, enabled = !busy) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
             }
-            CutawayCaption("01 / 自我", Modifier.weight(1f))
+            CutawayCaption("个人 / 自我", Modifier.weight(1f))
             IconButton(onClick = onRefresh, enabled = !loading && !busy) {
                 Icon(Icons.Filled.Refresh, "刷新资料", Modifier.size(20.dp))
             }
@@ -75,7 +74,7 @@ internal fun CutawayProfileScreen(
         if (largeText) {
             Column(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 12.dp)) {
                 CutawayPlateArt(
-                    modifier = Modifier.fillMaxWidth().height(220.dp),
+                    modifier = Modifier.fillMaxWidth().height(168.dp),
                     variant = 2,
                 )
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.Bottom) {
@@ -85,22 +84,22 @@ internal fun CutawayProfileScreen(
                 }
             }
         } else {
-            BoxWithConstraints(Modifier.fillMaxWidth().height(270.dp)) {
+            BoxWithConstraints(Modifier.fillMaxWidth().height(214.dp)) {
                 CutawayPlateArt(
-                    modifier = Modifier.width(maxWidth * .86f).height(250.dp)
-                        .align(Alignment.CenterStart).offset(x = (-18).dp, y = 4.dp),
+                    modifier = Modifier.width(maxWidth * .66f).height(172.dp)
+                        .align(Alignment.TopStart).offset(x = (-12).dp, y = 8.dp),
                     variant = 2,
                 )
                 Column(
-                    Modifier.align(Alignment.TopEnd).padding(top = 18.dp),
+                    Modifier.align(Alignment.TopEnd).padding(top = 14.dp),
                     horizontalAlignment = Alignment.End,
                 ) {
-                    Text("自", fontSize = 76.sp, lineHeight = 78.sp, fontWeight = FontWeight.Black,
+                    Text("自", fontSize = 58.sp, lineHeight = 60.sp, fontWeight = FontWeight.Black,
                         color = ink, fontFamily = FontFamily.SansSerif)
-                    Text("我", fontSize = 76.sp, lineHeight = 78.sp, fontWeight = FontWeight.Black,
+                    Text("我", fontSize = 58.sp, lineHeight = 60.sp, fontWeight = FontWeight.Black,
                         color = ink, fontFamily = FontFamily.SansSerif)
                 }
-                CutawayCaption("图版 01", Modifier.align(Alignment.BottomStart).padding(bottom = 14.dp))
+                CutawayCaption("图版 01", Modifier.align(Alignment.BottomStart).padding(bottom = 2.dp))
             }
         }
         CutawayRule()
@@ -142,9 +141,7 @@ internal fun CutawayProfileScreen(
         CutawayProfileIndex("01", "编辑资料", !busy, onEdit)
         CutawayProfileIndex("02", "任务识别身份", !busy, onIdentity)
         CutawayProfileIndex("03", "我的档案", !busy, onArchives)
-        CutawayProfileIndex("04", "每日简报", !busy, onBriefing)
-        CutawayProfileIndex("05", "邀请同学", !busy, onInvite)
-        CutawayReadingIndex()
+        CutawayProfileIndex("04", "邀请同学", !busy, onInvite)
     }
 }
 
@@ -178,38 +175,5 @@ private fun CutawayProfileIndex(number: String, title: String, enabled: Boolean,
         Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onBackground.copy(alpha = if (enabled) 1f else .45f))
         Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun CutawayReadingIndex() {
-    var day by remember { mutableStateOf(LocalDate.now()) }
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        while (isActive) {
-            day = LocalDate.now()
-            delay(30_000)
-        }
-    }
-    val reading = DailyReadings.forDate(day)
-    CutawayRule()
-    Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = { expanded = !expanded })
-            .heightIn(min = 60.dp).padding(vertical = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CutawayCaption("06")
-        Text("每日一读", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-        Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-            if (expanded) "收起每日一读" else "展开每日一读", Modifier.size(22.dp))
-    }
-    Column(Modifier.padding(start = 36.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(reading.text, style = MaterialTheme.typography.bodyMedium,
-            maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
-        if (expanded) {
-            CutawayCaption("${reading.author} · ${reading.source}")
-            Text(reading.meaning, style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
     }
 }

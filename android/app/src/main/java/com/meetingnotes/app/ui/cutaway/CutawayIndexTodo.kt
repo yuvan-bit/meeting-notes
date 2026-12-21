@@ -84,14 +84,14 @@ fun CutawayTodoContent(
     onReminderSettings: () -> Unit,
 ) {
     val ink = MaterialTheme.colorScheme.onBackground
-    val line = ink.copy(alpha = .22f)
+    val line = ink.copy(alpha = .28f)
     val pending = sections.firstOrNull { it.group == TodoGroup.SUGGESTED }?.items?.size ?: 0
     LazyColumn(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 32.dp),
     ) {
         item(key = "top") {
-            CutawayCaption("03 / 今日")
+            CutawayCaption("05 / 今日")
             BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 15.dp)) {
                 val availableWidth = maxWidth
                 val largeType = LocalDensity.current.fontScale >= 1.5f
@@ -100,7 +100,7 @@ fun CutawayTodoContent(
                         Column(Modifier.weight(1f)) {
                             Text(
                                 "待办",
-                                fontSize = if (availableWidth < 340.dp || largeType) 50.sp else 58.sp,
+                                fontSize = if (availableWidth < 340.dp || largeType) 44.sp else 52.sp,
                                 lineHeight = 1.08.em,
                                 fontWeight = FontWeight.Black,
                                 letterSpacing = (-3).sp,
@@ -117,7 +117,7 @@ fun CutawayTodoContent(
                             CutawayCaption("未完成", color = ink)
                             Text(
                                 sections.sumOf { it.items.size }.toString().padStart(2, '0'),
-                                fontSize = if (largeType) 34.sp else 44.sp,
+                                fontSize = if (largeType) 32.sp else 40.sp,
                                 lineHeight = 48.sp,
                                 fontFamily = FontFamily.Serif,
                             )

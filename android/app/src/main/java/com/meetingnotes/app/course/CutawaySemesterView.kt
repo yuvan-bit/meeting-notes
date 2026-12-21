@@ -247,32 +247,41 @@ internal fun CutawaySemesterView(
             }
 
             if (compact) {
+                // Seven equal columns keep every day of the week visible at 320dp without a hidden horizontal scroll.
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 56.dp).horizontalScroll(rememberScrollState()).selectableGroup()
-                        .padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 56.dp).selectableGroup()
+                        .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     days.forEachIndexed { index, item ->
                         val chosen = index == day
                         Column(
-                            Modifier.widthIn(min = 52.dp).heightIn(min = 48.dp)
+                            Modifier.weight(1f).heightIn(min = 52.dp)
                                 .selectable(selected = chosen, role = Role.Tab, onClick = { day = index })
-                                .padding(horizontal = 5.dp, vertical = 7.dp),
+                                .padding(vertical = 6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Text(
-                                item.date.format(java.time.format.DateTimeFormatter.ofPattern("M.d")),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal,
+                                "周${weekdayName(item.date)}",
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Clip,
                                 color = if (chosen) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Box(Modifier.fillMaxWidth(.7f).height(if (chosen) 3.dp else 1.dp)
+                            Text(
+                                item.date.dayOfMonth.toString(),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 15.sp,
+                                lineHeight = 18.sp,
+                                fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                                softWrap = false,
+                                color = if (chosen) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Box(Modifier.fillMaxWidth(.56f).height(if (chosen) 3.dp else 1.dp)
                                 .background(if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant))
                         }
                     }

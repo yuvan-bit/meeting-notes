@@ -61,7 +61,6 @@ fun AccountProfileScreen(
     onBack: (() -> Unit)? = null,
     onOpenSettings: () -> Unit = {},
     onOpenArchives: () -> Unit = {},
-    onOpenBriefing: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as MeetingApp).container
@@ -272,7 +271,6 @@ fun AccountProfileScreen(
                     onIdentity = { showPersonal = true },
                     onArchives = onOpenArchives,
                     onInvite = { showInvites = true },
-                    onBriefing = onOpenBriefing,
                 )
             } else {
             Column(
@@ -336,14 +334,6 @@ fun AccountProfileScreen(
                 enabled = !busy,
                 onClick = { showInvites = true },
             )
-            ProfileLinkButton(
-                icon = { Icon(Icons.AutoMirrored.Filled.Article, contentDescription = null) },
-                title = "每日简报",
-                description = "AI 汇总每日要闻，可查看历史简报与原文",
-                enabled = !busy,
-                onClick = onOpenBriefing,
-            )
-            DailyReadingCard()
             }
             }
         }
@@ -522,33 +512,5 @@ private fun AccountAvatar(raw: ByteArray?) {
     Box(Modifier.size(76.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
         if (bitmap != null) Image(bitmap.asImageBitmap(), "账号头像", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else Icon(Icons.Filled.AccountCircle, "账号头像", Modifier.size(50.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
-    }
-}
-
-@Composable
-private fun DailyReadingCard() {
-    var day by remember { mutableStateOf(LocalDate.now()) }
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(Unit) { while (isActive) { day = LocalDate.now(); delay(30_000L) } }
-    val reading = DailyReadings.forDate(day)
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer), shape = AdaptiveShape(RoundedCornerShape(22.dp))) {
-        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("每日一读", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起" else "展开") }
-            }
-            if (expanded) {
-                Text(reading.text, style = MaterialTheme.typography.titleMedium)
-                Text("${reading.author} · ${reading.source}", style = MaterialTheme.typography.labelMedium)
-                Text(reading.meaning, style = MaterialTheme.typography.bodyMedium)
-            } else {
-                Text(
-                    reading.text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
     }
 }

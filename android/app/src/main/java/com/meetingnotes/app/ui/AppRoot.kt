@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Today
 import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Card
@@ -82,14 +83,15 @@ private data class Tab(
 )
 
 private val standardTabs = listOf(
-    Tab("record", "录音", Icons.Filled.Mic),
+    Tab("today", "今日", Icons.Filled.Today),
     Tab("notes", "笔记", Icons.AutoMirrored.Filled.Notes),
+    Tab("record", "录音", Icons.Filled.Mic),
     Tab("semester", "课表", Icons.Filled.CalendarMonth),
     Tab("todos", "待办", Icons.Filled.Checklist),
-    Tab("profile", "我的", Icons.Filled.AccountCircle),
 )
 
 private val captureTabs = listOf(
+    Tab("today", "今日", Icons.Filled.Today),
     Tab("todos", "待办", Icons.Filled.Checklist),
     Tab("capture", "采集", Icons.Filled.Sensors),
     Tab("semester", "课表", Icons.Filled.CalendarMonth),
@@ -120,8 +122,10 @@ private fun MainScaffold(
     val selectedTabRoute = when (currentRoute) {
         "note/{jobId}" -> "notes"
         "todo/{todoId}", "todo-edit", "todo-edit/{todoId}" -> "todos"
-        "archives", "settings", "design", "recording/{recordingId}", "briefing" -> "profile"
-        "diagnostics" -> if (captureMode) "capture" else "profile"
+        "briefing" -> "today"
+        "archives", "settings", "design", "recording/{recordingId}", "profile" ->
+            if (captureMode) "profile" else "today"
+        "diagnostics" -> if (captureMode) "capture" else "today"
         else -> currentRoute
     }
     val showTopLevelNavigation = tabs.any { it.route == currentRoute }
@@ -250,13 +254,24 @@ private fun MainScaffold(
                 ) {
                     NavHost(
                         navController = navController,
-                        startDestination = if (captureMode) "todos" else "record",
+                        startDestination = if (captureMode) "todos" else "today",
                         modifier = Modifier
                             .weight(1f)
                             .widthIn(max = 1080.dp)
                             .fillMaxWidth()
                             .align(Alignment.CenterHorizontally),
                     ) {
+                        composable("today") {
+                            TodayScreen(
+                                onOpenBriefing = { navController.navigate("briefing") },
+                                onOpenProfile = { navController.navigate("profile") { launchSingleTop = true } },
+                                onOpenTodo = { id -> navController.navigate("todo/$id") },
+                                onOpenTodos = { navigateToTab(Tab("todos", "待办", Icons.Filled.Checklist)) },
+                                onCreateTodo = { navController.navigate("todo-edit") },
+                                onOpenRecord = { navigateToTab(Tab("record", "录音", Icons.Filled.Mic)) },
+                                onOpenSemester = { navigateToTab(Tab("semester", "课表", Icons.Filled.CalendarMonth)) },
+                            )
+                        }
                         composable("record") { RecordScreen() }
                         composable("notes") {
                             NotesScreen(onOpenNote = { jobId -> navController.navigate("note/$jobId") })
@@ -310,9 +325,9 @@ private fun MainScaffold(
                         }
                         composable("profile") {
                             AccountProfileScreen(
+                                onBack = if (captureMode) null else ({ navController.popBackStack(); Unit }),
                                 onOpenSettings = { navController.navigate("settings") { launchSingleTop = true } },
                                 onOpenArchives = { navController.navigate("archives") },
-                                onOpenBriefing = { navController.navigate("briefing") },
                             )
                         }
                         composable("briefing") {

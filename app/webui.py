@@ -125,14 +125,22 @@ WORKSPACE_CSS = r"""
     color: var(--body-text-color);
 }
 #workspace-brand-header {
+    position: relative;
     margin: 0 0 20px;
-    padding: clamp(20px, 3vw, 34px);
+    padding: clamp(22px, 3vw, 36px);
     border: 1px solid var(--block-border-color);
-    border-radius: 26px;
+    border-radius: 28px;
     background:
-        radial-gradient(ellipse at 95% 4%, rgba(213, 181, 122, .16), transparent 35%),
+        radial-gradient(ellipse at 95% 4%, rgba(213, 181, 122, .2), transparent 38%),
+        radial-gradient(ellipse at 0% 100%, rgba(186, 203, 190, .22), transparent 42%),
         linear-gradient(130deg, var(--block-background-fill), var(--background-fill-secondary));
-    box-shadow: 0 8px 26px rgba(25, 45, 35, .045);
+    box-shadow: 0 10px 30px rgba(25, 45, 35, .05);
+}
+#workspace-brand-header::before {
+    content: ""; position: absolute; left: clamp(22px, 3vw, 36px); right: clamp(22px, 3vw, 36px);
+    top: 0; height: 3px; border-radius: 0 0 3px 3px;
+    background: linear-gradient(90deg, #163C35, #D5B57A 42%, #BACBBE 78%, transparent);
+    opacity: .82;
 }
 #workspace-brand-header > .html-container { padding: 0; }
 #workspace-brand-header .workspace-brand { display: flex; align-items: center; gap: 18px; margin: 0 0 16px; }
@@ -145,8 +153,10 @@ WORKSPACE_CSS = r"""
     display: grid; place-items: center; background: #163C35; color: #F5F1E8; font-size: 30px;
 }
 #workspace-brand-header .workspace-brand h1 {
-    margin: 2px 0 3px; color: var(--workspace-ink); font-size: clamp(27px, 3vw, 36px);
-    line-height: 1.15; letter-spacing: .12em;
+    margin: 2px 0 3px; color: var(--workspace-ink); font-size: clamp(28px, 3vw, 38px);
+    line-height: 1.15; letter-spacing: .16em;
+    font-family: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif;
+    font-weight: 600;
 }
 #workspace-brand-header .workspace-eyebrow {
     color: #8A7550; font-size: 10px; font-weight: 700; letter-spacing: .18em;

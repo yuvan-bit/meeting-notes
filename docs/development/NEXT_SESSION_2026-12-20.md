@@ -171,3 +171,10 @@
 - 安卓：`data/DailyBriefing.kt`、`DailyBriefingStore`（归属隔离离线缓存）、`DailyBriefingWorker`/`DailyBriefingScheduler`（WorkManager 每日拉取并按日期去重通知）、通知渠道“每日简报”与点击直达 `briefing` 路由；个人主页（标准与剖象）新增“每日简报”入口，`DailyBriefingScreen` 支持历史日期、要点、栏目与原文外链；设置页新增开关与 30 分钟刻度推送时间（默认开、07:30）。
 - 验证与发布：服务端新增 12 项 + 相关专项 61 项通过；安卓 JVM 782 项（781 通过、1 原有跳过、0 失败），lint 0 errors/12 warnings；Release 0.4.26/code36 33,069,627 bytes，SHA-256 `749011c16965eb9a117e9aa59b621fd598aff7ba848dfce10c96028bb688ed19` 已发布；服务端候选 `20261222-briefing` 已激活，备份/回滚见 `HANDOFF_2026-12-20.md` §33。
 - 未完成：无 ADB 真机，未验收 0.4.26 界面、通知弹出与原文跳转；首次自动定时生成尚未实际发生（当天简报为手动生成，预计 2026-12-23 07:00 首次自动运行）。下一步真机确认“我的 → 每日简报”内容与设置页时间选择，并观察一次 07:00 后 dispatcher 自动生成与 07:30 通知；国产 ROM 若延迟，需引导用户放开后台限制。
+
+## 2026-12-22 UI 重构补记（今日首页）
+
+- 当前源码新增“今日”首页（`ui/TodayScreen.kt` 纸墨 + `ui/cutaway/CutawayTodayContent.kt` 剖象），每日简报与每日一读迁到首屏整卡可点；个人主页改为今日页右上角头像进入，不再占 Tab；标准 Tab 为 今日/笔记/录音/课表/待办。纸墨为默认，剖象为可选；设置页标签改为“纸墨（默认·温和清晰）/剖象（可选·个性强烈）”。
+- 修改文件：`AppRoot.kt`、`TodayScreen.kt`（新）、`CutawayTodayContent.kt`（新）、`DailyBriefingScreen.kt`、`AccountProfileScreen.kt`、`SettingsScreen.kt`、`CutawayProfileScreen.kt`、`CutawayRecordContent.kt`、`CutawayIndexNotes.kt`、`CutawayIndexTodo.kt`、`CutawayPrimitives.kt`、`CutawaySemesterView.kt`、`Theme.kt`、`app/webui.py`。
+- 验证：JVM **782 项 / 0 failures / 0 errors / 7 skipped**；lint **0 errors / 12 warnings / 12 information**；隔离预览包模拟器走查截图 `tmp/ui-redesign-*.png`（含纸墨/剖象首页、简报页、个人页、设置页、320dp 课表/笔记/首页）。预览包已卸载、模拟器已关闭、未触碰主包数据；未真机、未发版、未提交。
+- 注意：用 `Z:/android` 运行 Gradle（`C:/Users/asus/.codex/build-links/...` 路径会触发测试 ClassNotFound 与 Kotlin 增量缓存根路径混用）。

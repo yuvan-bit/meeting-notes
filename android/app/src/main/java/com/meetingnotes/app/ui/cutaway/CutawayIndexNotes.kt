@@ -87,7 +87,7 @@ fun CutawayNotesContent(
             ) {
                 val availableWidth = maxWidth
                 val largeType = LocalDensity.current.fontScale >= 1.5f
-                val titleSize = if (availableWidth < 330.dp || largeType) 48.sp else 58.sp
+                val titleSize = if (availableWidth < 330.dp || largeType) 42.sp else 52.sp
                 Column(Modifier.fillMaxWidth()) {
                     Row(
                         Modifier.fillMaxWidth(),
@@ -124,9 +124,9 @@ fun CutawayNotesContent(
                         if (!largeType) {
                             CutawayNoteMark(
                                 modifier = Modifier
-                                    .width(if (availableWidth < 330.dp) 165.dp else 190.dp)
-                                    .height(218.dp)
-                                    .offset(x = 12.dp, y = (-3).dp),
+                                    .width(if (availableWidth < 330.dp) 138.dp else 164.dp)
+                                    .height(184.dp)
+                                    .offset(x = 12.dp, y = (-1).dp),
                             )
                         }
                     }
@@ -301,7 +301,7 @@ private fun CutawayNoteIndexRow(
             )
             if (note.summary.isNotBlank()) {
                 Text(note.summary, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
                     overflow = TextOverflow.Ellipsis)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {

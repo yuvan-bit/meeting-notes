@@ -193,8 +193,8 @@ private fun RecordingStudio(
     val paper = CutawayPalette.Paper
     val ink = CutawayPalette.Ink
     val dark = CutawayPalette.Dark
-    val muted = paper.copy(alpha = 0.62f)
-    val line = paper.copy(alpha = 0.24f)
+    val muted = paper.copy(alpha = 0.8f)
+    val line = paper.copy(alpha = 0.32f)
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     val type = when (if (state.active) state.contentType else contentType) {
         "course" -> "课程"
@@ -207,7 +207,7 @@ private fun RecordingStudio(
                 Modifier.fillMaxWidth().padding(start = 22.dp, end = 12.dp, top = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CutawayCaption("01 / 声音采集 · $type", color = muted)
+                CutawayCaption("03 / 声音采集 · $type", color = muted)
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = { settingsOpen = !settingsOpen }) {
                     Icon(
@@ -222,7 +222,7 @@ private fun RecordingStudio(
                 Modifier.fillMaxWidth().clipToBounds(),
             ) {
                 val compact = maxWidth < 360.dp
-                val artHeight = (maxWidth * 0.81f).coerceIn(220.dp, 350.dp)
+                val artHeight = (maxWidth * 0.66f).coerceIn(188.dp, 296.dp)
                 Box(Modifier.fillMaxWidth().height(artHeight)) {
                     CutawayIris(
                         modifier = Modifier
@@ -240,8 +240,8 @@ private fun RecordingStudio(
                         Text(
                             "声\n音",
                             color = paper,
-                            fontSize = if (compact) 40.sp else 48.sp,
-                            lineHeight = if (compact) 46.sp else 54.sp,
+                            fontSize = if (compact) 38.sp else 44.sp,
+                            lineHeight = if (compact) 43.sp else 50.sp,
                             fontWeight = FontWeight.Black,
                         )
                         Box(Modifier.padding(top = 13.dp).width(1.dp).height(42.dp).background(line))

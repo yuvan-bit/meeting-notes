@@ -55,7 +55,7 @@ fun CutawayCaption(
 @Composable
 fun CutawayRule(modifier: Modifier = Modifier) {
     val ink = MaterialTheme.colorScheme.onBackground
-    Spacer(modifier.fillMaxWidth().height(1.dp).background(ink.copy(alpha = 0.22f)))
+    Spacer(modifier.fillMaxWidth().height(1.dp).background(ink.copy(alpha = 0.28f)))
 }
 
 @Composable
@@ -123,7 +123,7 @@ fun CutawayNavigation(
 ) {
     val paper = if (dark) CutawayPalette.Dark else MaterialTheme.colorScheme.background
     val ink = if (dark) CutawayPalette.Paper else MaterialTheme.colorScheme.onBackground
-    val line = ink.copy(alpha = 0.25f)
+    val line = ink.copy(alpha = 0.3f)
     val cell: @Composable (Int, CutawayNavItem) -> Unit = { index, item ->
         val selected = selectedRoute == item.route
         Column(
@@ -138,11 +138,11 @@ fun CutawayNavigation(
                 if (selected) CutawaySpectrum(Modifier.fillMaxSize())
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text((index + 1).toString().padStart(2, '0'), color = ink.copy(alpha = if (selected) 1f else 0.5f),
+                Text((index + 1).toString().padStart(2, '0'), color = ink.copy(alpha = if (selected) 1f else 0.74f),
                     fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                Icon(item.icon, contentDescription = null, tint = ink.copy(alpha = if (selected) 1f else 0.55f), modifier = Modifier.size(19.dp))
+                Icon(item.icon, contentDescription = null, tint = ink.copy(alpha = if (selected) 1f else 0.74f), modifier = Modifier.size(19.dp))
             }
-            Text(item.label, color = ink.copy(alpha = if (selected) 1f else 0.65f), fontSize = 12.sp,
+            Text(item.label, color = ink.copy(alpha = if (selected) 1f else 0.82f), fontSize = 12.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
         }

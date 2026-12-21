@@ -211,7 +211,8 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         UiStyleChoice(
-                            label = "现有",
+                            label = "纸墨",
+                            hint = "默认 · 温和清晰",
                             cutaway = false,
                             selected = uiStyle == UiStyle.EXISTING,
                             onClick = { container.settings.setUiStyle(UiStyle.EXISTING) },
@@ -219,6 +220,7 @@ fun SettingsScreen(
                         )
                         UiStyleChoice(
                             label = "剖象",
+                            hint = "可选 · 个性强烈",
                             cutaway = true,
                             selected = uiStyle == UiStyle.CUTAWAY,
                             onClick = { container.settings.setUiStyle(UiStyle.CUTAWAY) },
@@ -674,6 +676,7 @@ fun SettingsScreen(
 @Composable
 private fun UiStyleChoice(
     label: String,
+    hint: String,
     cutaway: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
@@ -714,6 +717,13 @@ private fun UiStyleChoice(
                 label,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            )
+            Text(
+                hint,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         if (selected) CutawaySpectrum(Modifier.fillMaxWidth().height(3.dp))
