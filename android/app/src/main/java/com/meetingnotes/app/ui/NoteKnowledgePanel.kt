@@ -64,8 +64,9 @@ import java.util.UUID
 @Composable
 fun NoteKnowledgePanel(note: NoteDetail, selectedQuote: String = "",
                        onSelectionConsumed: () -> Unit = {},
-                       tappedHighlightId: String = "",
-                       onTappedHighlightConsumed: () -> Unit = {},
+                       onAskHighlight: (String) -> Unit = {},
+                       draftSyncKey: Int = 0,
+                       historyRefreshKey: Int = 0,
                        onHighlightsChanged: (List<NoteHighlight>) -> Unit = {}) {
     val context = LocalContext.current
     val settings = (context.applicationContext as MeetingApp).container.settings
@@ -81,9 +82,6 @@ fun NoteKnowledgePanel(note: NoteDetail, selectedQuote: String = "",
     var error by remember(owner, note.jobId) { mutableStateOf<String?>(if (cacheHealthy) null else "学习缓存或草稿无法读取，原文件已保留，请先检查存储") }
     var busy by remember(owner, note.jobId) { mutableStateOf(false) }
     var addDialog by remember(owner, note.jobId) { mutableStateOf(false) }
-    var highlightActionId by remember(owner, note.jobId) { mutableStateOf("") }
-    var questionDialogId by remember(owner, note.jobId) { mutableStateOf("") }
-    var streamingAnswer by remember(owner, note.jobId) { mutableStateOf<String?>(null) }
     var refresh by remember { mutableStateOf(0) }
     var questionHistoryRefresh by remember(owner, note.jobId) { mutableStateOf(0) }
     var questionHistory by remember(owner, note.jobId) { mutableStateOf<NoteQuestionHistoryPage?>(null) }
@@ -113,34 +111,7 @@ fun NoteKnowledgePanel(note: NoteDetail, selectedQuote: String = "",
             error = "原选区已失效，请刷新后重新定位知识点"
             return
         }
-        val sameHighlight = draft.highlightId == highlightId
-        updateDraft(draft.copy(
-            highlightId = highlight.highlightId,
-            revision = highlight.revision,
-            question = if (sameHighlight) draft.question else "",
-            requestId = UUID.randomUUID().toString(),
-            answer = if (sameHighlight) draft.answer else null,
-        ))
-        highlightActionId = highlightId
-    }
-
-    fun openQuestionDialog(highlightId: String) {
-        val highlight = displayedHighlights.firstOrNull { it.highlightId == highlightId && !it.deleted }
-        if (highlight == null || highlight.stale || highlight.revision != renderedRevision) {
-            error = "原选区已失效，请刷新后重新定位知识点"
-            return
-        }
-        val sameHighlight = draft.highlightId == highlightId
-        updateDraft(draft.copy(
-            highlightId = highlight.highlightId,
-            revision = highlight.revision,
-            question = if (sameHighlight) draft.question else "",
-            requestId = UUID.randomUUID().toString(),
-            answer = if (sameHighlight) draft.answer else null,
-        ))
-        highlightActionId = ""
-        streamingAnswer = null
-        questionDialogId = highlightId
+        onAskHighlight(highlightId)
     }
 
     suspend fun reload(generate: Boolean = true) {
@@ -171,7 +142,7 @@ fun NoteKnowledgePanel(note: NoteDetail, selectedQuote: String = "",
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { error = e.message ?: "学习资料加载未完成" }
     }
-    LaunchedEffect(owner, note.jobId, draft.highlightId, data?.revision, renderedRevision, transport, questionHistoryRefresh) {
+    LaunchedEffect(owner, note.jobId, draft.highlightId, data?.revision, renderedRevision, transport, questionHistoryRefresh, historyRefreshKey) {
         questionHistoryGeneration += 1
         val generation = questionHistoryGeneration
         val highlightId = draft.highlightId
@@ -200,17 +171,18 @@ fun NoteKnowledgePanel(note: NoteDetail, selectedQuote: String = "",
         }
     }
     LaunchedEffect(data, renderedRevision) { onHighlightsChanged(displayedHighlights) }
+    LaunchedEffect(draftSyncKey) {
+        if (draftSyncKey > 0 && directory != null) {
+            runCatching { NoteEnhancementFiles.loadDraft(directory) }
+                .onSuccess { draft = it }
+                .onFailure { error = it.message ?: "学习提问草稿无法读取，原文件已保留" }
+        }
+    }
     LaunchedEffect(selectedQuote) {
         if (selectedQuote.isNotBlank()) {
             updateDraft(draft.copy(manualQuote = selectedQuote.take(1000)))
             addDialog = true
             onSelectionConsumed()
-        }
-    }
-    LaunchedEffect(tappedHighlightId) {
-        if (tappedHighlightId.isNotBlank()) {
-            openHighlightActions(tappedHighlightId)
-            onTappedHighlightConsumed()
         }
     }
 
@@ -447,118 +419,6 @@ fun NoteKnowledgePanel(note: NoteDetail, selectedQuote: String = "",
                     reload(generate = false)
                 } }, enabled = !busy) { Text("移除照片") }
             }
-        }
-    }
-
-    highlightActionId.takeIf { it.isNotBlank() }?.let { highlightId ->
-        val highlight = displayedHighlights.firstOrNull { it.highlightId == highlightId && !it.deleted }
-        if (highlight != null) AlertDialog(
-            onDismissRequest = { if (!busy) highlightActionId = "" },
-            title = { Text("知识点") },
-            text = { Text(highlight.quote, maxLines = 5) },
-            confirmButton = {
-                TextButton(onClick = { openQuestionDialog(highlightId) }, enabled = !busy && !highlight.stale) {
-                    Text("问AI")
-                }
-            },
-            dismissButton = { TextButton(onClick = { highlightActionId = "" }, enabled = !busy) { Text("关闭") } },
-        )
-    }
-
-    questionDialogId.takeIf { it.isNotBlank() }?.let { highlightId ->
-        val highlight = displayedHighlights.firstOrNull { it.highlightId == highlightId && !it.deleted }
-        if (highlight != null) {
-            val answer = draft.answer?.takeIf { draft.highlightId == highlightId && draft.revision == renderedRevision }
-            AlertDialog(
-                onDismissRequest = { if (!busy) { questionDialogId = ""; streamingAnswer = null } },
-                title = { Text("问AI") },
-                text = {
-                    Column(
-                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text("围绕当前高亮提问", style = MaterialTheme.typography.bodySmall)
-                        Text(highlight.quote, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3)
-                        OutlinedTextField(
-                            value = draft.question,
-                            onValueChange = {
-                                streamingAnswer = null
-                                updateDraft(draft.copy(
-                                    question = it.take(600),
-                                    requestId = UUID.randomUUID().toString(),
-                                    answer = null,
-                                ))
-                            },
-                            label = { Text("输入你的问题") },
-                            supportingText = { Text("AI 会先判断问题是否与此知识点相关。") },
-                            modifier = Modifier.fillMaxWidth(),
-                            minLines = 2,
-                            enabled = !busy,
-                        )
-                        if (busy && streamingAnswer.isNullOrEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        streamingAnswer?.takeIf { it.isNotBlank() }?.let { live ->
-                            Text(live, style = MaterialTheme.typography.bodyMedium)
-                        } ?: answer?.takeIf { it.answer.isNotBlank() }?.let { finished ->
-                            Text(finished.answer, style = MaterialTheme.typography.bodyMedium)
-                        }
-                        answer?.citations?.forEach { citation ->
-                            Text("原文：$citation", style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        answer?.takeIf { it.answer.isBlank() }?.let { result ->
-                            Text(
-                                if (result.state == "out_of_scope") "请围绕当前知识点提问" else "回答状态：${result.state}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = { action {
-                            val current = displayedHighlights.firstOrNull {
-                                it.highlightId == highlightId && !it.deleted && !it.stale && it.revision == renderedRevision
-                            } ?: throw IOException("原选区已失效，请刷新后重新定位知识点")
-                            val prepared = draft.copy(
-                                highlightId = current.highlightId,
-                                revision = current.revision,
-                                requestId = draft.requestId.ifBlank { UUID.randomUUID().toString() },
-                            )
-                            if (prepared.question.isBlank()) throw IOException("请输入问题")
-                            if (!updateDraft(prepared)) throw IOException("提问尚未可靠保存，请检查存储后重试")
-                            val active = transport ?: throw IOException("连接不可用，提问已保留")
-                            streamingAnswer = ""
-                            try {
-                                val result = active.askStreaming(note.jobId, prepared) { delta ->
-                                    withContext(Dispatchers.Main.immediate) {
-                                        active.withCurrentSession {
-                                            if (questionDialogId == highlightId) {
-                                                streamingAnswer = streamingAnswer.orEmpty() + delta
-                                            }
-                                        }
-                                    }
-                                }
-                                active.withCurrentSession {
-                                    if (questionDialogId == highlightId) {
-                                        updateDraft(prepared.copy(answer = result))
-                                        streamingAnswer = null
-                                        questionHistoryRefresh++
-                                    }
-                                }
-                            } catch (e: Exception) {
-                                streamingAnswer = null
-                                throw e
-                            }
-                        } },
-                        enabled = !busy && draft.question.isNotBlank() && !highlight.stale && data?.revision == renderedRevision,
-                    ) { Text(if (busy) "回答中…" else "发送问题") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { questionDialogId = ""; streamingAnswer = null }, enabled = !busy) { Text("关闭") }
-                },
-            )
         }
     }
 

@@ -127,3 +127,10 @@
 - 49:15 录音 `rec_ba2e1fcb78e248b1ada9d34844a12565` 的 summarize `uncertain` 状态已恢复，数据库确认转写/总结均 succeeded、`jobs.status=done`、`notes.summary_status=ready`。
 - 新 Release **0.4.19 / code29 / arm64**，32,910,832 bytes，SHA-256 `565912fd3fbbb636291edc38e4ec4b07ae2c0bd35421d76fe875f5b53c2b8818`；已用服务端 `publish-apk` 发布，公网下载逐字节一致；旧 code28 备份在 `/var/backups/meeting-notes/apk-code28-before-autotitle-20261221`。
 - 未完成：真机 `e6e3af68` 未连接、新 APK 未安装；模拟器 x86_64 且主机内存不足未完成 UI 走查。下一步真机 `adb -s e6e3af68 install -r` 后核对 code29，验证“新建课程”弹窗、历史 37 条 `未命名录音` 回填及服务端同步。详情见 `HANDOFF_2026-12-20.md` §26。
+
+## 2026-12-21 高亮问 AI 修复与界面重做（0.4.20）
+
+- 根因：旧问 AI 弹窗及流式状态挂在 LazyColumn 的 item 内，滑出视口即销毁；同时 AndroidView update 反复重装触摸监听并重置 Markdown，触摸只认按下时命中的高亮。已将弹窗提升到 `NoteDetailScreen` 根 Box（新 `NoteAiAskOverlay.kt`），正文渲染仅在内容变化时更新并放松边缘命中；`NoteKnowledgePanel` 移除旧弹窗，通过与浮层同步的草稿/历史 key 刷新。
+- 新 UI：底部圆角悬浮卡、可展开原文引用、用户问题气泡、AI 流式回答、Markwon 正文渲染、独立代码块卡片与一键复制（整段回答/单代码块）、胶囊输入框、IME 发送、自动跟随滚动、中文错误提示与流式代码未闭合处理（解析器 `NoteAnswerMarkdown.kt` + 5 项单测）。Android JVM 全量 755 项 0 失败 0 错误 7 跳过。
+- 新 Release **0.4.20 / code30 / arm64**，32,939,148 bytes，SHA-256 `8e3d18e3c4170a3b4fef67944629c83979e1ed1a63a0e14d28d4ac2a2845b0eb`，已发布且公网下载逐字节一致；旧 code29 备份 `/var/backups/meeting-notes/apk-code29-before-askui-20261221`。未部署服务端（无后端改动）。
+- 未完成：真机未连接，未做实机安装和 UI/键盘/剪贴板走查；真机连接后安装 0.4.20 并核对 code30，验证正文高亮点按、下方卡片入口、流式输出不消失、代码块与一键复制。详情见 `HANDOFF_2026-12-20.md` §27。

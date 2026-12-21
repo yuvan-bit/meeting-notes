@@ -12,7 +12,7 @@ import android.widget.TextView
 import android.text.Spannable
 import android.text.TextPaint
 import android.text.style.BackgroundColorSpan
-import android.text.style.ClickableSpan
+import android.text.style.CharacterStyle
 import android.os.SystemClock
 import android.view.ActionMode
 import android.view.Menu
@@ -69,9 +69,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
 import com.meetingnotes.app.MeetingApp
 import com.meetingnotes.app.data.NoteDetail
+import com.meetingnotes.app.data.NoteEnhancementFiles
 import com.meetingnotes.app.data.NoteFile
 import com.meetingnotes.app.data.NoteHighlight
 import com.meetingnotes.app.data.findNoteQuotePositions
+import com.meetingnotes.app.data.noteTextRevision
 import com.meetingnotes.app.data.noteUtf16Offset
 import com.meetingnotes.app.util.formatBytes
 import com.meetingnotes.app.util.formatIsoDate
@@ -79,7 +81,9 @@ import com.meetingnotes.app.util.formatSeconds
 import com.meetingnotes.app.util.typeLabel
 import io.noties.markwon.Markwon
 import io.noties.markwon.ext.tables.TablePlugin
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import android.os.Environment
 
@@ -99,9 +103,25 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
     var reloadKey by remember { mutableStateOf(0) }
     var downloading by remember { mutableStateOf<String?>(null) }
     var selectedKnowledgeQuote by remember(jobId) { mutableStateOf("") }
-    var selectedKnowledgeHighlightId by remember(jobId) { mutableStateOf("") }
+    var askHighlightId by remember(jobId) { mutableStateOf("") }
     var knowledgeHighlights by remember(jobId) { mutableStateOf<List<NoteHighlight>>(emptyList()) }
+    var panelDraftSync by remember(jobId) { mutableStateOf(0) }
+    var panelHistoryRefresh by remember(jobId) { mutableStateOf(0) }
     val knowledgeColor = MaterialTheme.colorScheme.tertiaryContainer.toArgb()
+    val renderedRevision = remember(detail?.minutesMarkdown) {
+        detail?.minutesMarkdown?.let(::noteTextRevision)
+    }
+
+    fun openAskHighlight(highlightId: String) {
+        val currentNote = detail ?: return
+        val highlight = knowledgeHighlights.firstOrNull { it.highlightId == highlightId && !it.deleted }
+        val revision = noteTextRevision(currentNote.minutesMarkdown)
+        if (highlight == null || highlight.stale || highlight.revision != revision) {
+            scope.launch { snackbarHostState.showSnackbar("这个知识点对应的原文已更新，请刷新后重新定位") }
+            return
+        }
+        askHighlightId = highlightId
+    }
 
     LaunchedEffect(jobId, reloadKey) {
         if (detail == null) loading = true
@@ -120,6 +140,24 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
             }
         } finally {
             loading = false
+        }
+    }
+
+    LaunchedEffect(jobId, detail?.minutesMarkdown) {
+        val currentNote = detail ?: return@LaunchedEffect
+        if (knowledgeHighlights.isNotEmpty()) return@LaunchedEffect
+        val owner = runCatching { container.settings.localDataOwnerScope }.getOrNull().orEmpty()
+        if (owner.isBlank()) return@LaunchedEffect
+        val cached = withContext(Dispatchers.IO) {
+            runCatching {
+                NoteEnhancementFiles.load(NoteEnhancementFiles.directory(context, owner, jobId))
+            }.getOrNull()
+        } ?: return@LaunchedEffect
+        if (knowledgeHighlights.isEmpty()) {
+            val revision = noteTextRevision(currentNote.minutesMarkdown)
+            knowledgeHighlights = cached.highlights.map {
+                it.copy(stale = it.stale || it.revision != revision)
+            }
         }
     }
 
@@ -386,20 +424,19 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
                                                 installKnowledgeSelection(
                                                     this,
                                                     onSelect = { selectedKnowledgeQuote = it },
-                                                    onHighlightTap = { selectedKnowledgeHighlightId = it },
+                                                    onHighlightTap = { openAskHighlight(it) },
                                                 )
                                                 applyKnowledgeHighlights(this, markwon, note.minutesMarkdown, knowledgeHighlights, knowledgeColor)
                                             }
                                         },
                                         update = { view ->
-                                            view.setTextColor(textColor)
-                                            markwon.setMarkdown(view, note.minutesMarkdown)
-                                            installKnowledgeSelection(
-                                                view,
-                                                onSelect = { selectedKnowledgeQuote = it },
-                                                onHighlightTap = { selectedKnowledgeHighlightId = it },
-                                            )
-                                            applyKnowledgeHighlights(view, markwon, note.minutesMarkdown, knowledgeHighlights, knowledgeColor)
+                                            val renderKey = listOf(note.minutesMarkdown, knowledgeHighlights, textColor, knowledgeColor, markwon)
+                                            if (view.tag != renderKey) {
+                                                view.tag = renderKey
+                                                view.setTextColor(textColor)
+                                                markwon.setMarkdown(view, note.minutesMarkdown)
+                                                applyKnowledgeHighlights(view, markwon, note.minutesMarkdown, knowledgeHighlights, knowledgeColor)
+                                            }
                                         },
                                     )
                                 }
@@ -407,11 +444,15 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
                         }
 
                         item {
-                            NoteKnowledgePanel(note, selectedQuote = selectedKnowledgeQuote,
+                            NoteKnowledgePanel(
+                                note = note,
+                                selectedQuote = selectedKnowledgeQuote,
                                 onSelectionConsumed = { selectedKnowledgeQuote = "" },
-                                tappedHighlightId = selectedKnowledgeHighlightId,
-                                onTappedHighlightConsumed = { selectedKnowledgeHighlightId = "" },
-                                onHighlightsChanged = { knowledgeHighlights = it })
+                                onAskHighlight = { openAskHighlight(it) },
+                                draftSyncKey = panelDraftSync,
+                                historyRefreshKey = panelHistoryRefresh,
+                                onHighlightsChanged = { knowledgeHighlights = it },
+                            )
                         }
 
                         if (note.recordingId.isNotBlank()) {
@@ -474,6 +515,28 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
                     Text("没有可显示的笔记", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+        }
+
+        val askNote = detail
+        val askHighlight = knowledgeHighlights.firstOrNull { it.highlightId == askHighlightId && !it.deleted }
+        val currentRevision = renderedRevision
+        if (askNote != null && askHighlightId.isNotBlank() && askHighlight != null &&
+            currentRevision != null && !askHighlight.stale && askHighlight.revision == currentRevision
+        ) {
+            NoteAiAskOverlay(
+                note = askNote,
+                target = NoteAiAskTarget(askHighlight.highlightId, askHighlight.quote, askHighlight.revision),
+                renderedRevision = currentRevision,
+                onDismiss = {
+                    askHighlightId = ""
+                    panelDraftSync++
+                },
+                onDraftUpdated = { panelDraftSync++ },
+                onAnswerSettled = {
+                    panelDraftSync++
+                    panelHistoryRefresh++
+                },
+            )
         }
 
         SnackbarHost(
@@ -583,11 +646,7 @@ private fun installKnowledgeSelection(
                 downX = event.x
                 downY = event.y
                 downAt = event.eventTime
-                pressedSpan = textOffsetAt(view, event.x, event.y)?.let { offset ->
-                    val text = view.text as? Spannable ?: return@let null
-                    text.getSpans(0, text.length, KnowledgeHighlightClickSpan::class.java)
-                        .firstOrNull { offset >= text.getSpanStart(it) && offset < text.getSpanEnd(it) }
-                }
+                pressedSpan = textOffsetAt(view, event.x, event.y)?.let { highlightSpanAt(view, it) }
                 false
             }
             MotionEvent.ACTION_MOVE -> {
@@ -597,16 +656,17 @@ private fun installKnowledgeSelection(
                 false
             }
             MotionEvent.ACTION_UP -> {
-                val candidate = pressedSpan
-                pressedSpan = null
+                val upOffset = textOffsetAt(view, event.x, event.y)
                 val shortTap = event.eventTime - downAt < ViewConfiguration.getLongPressTimeout()
                 val withinSlop = kotlin.math.abs(event.x - downX) <= touchSlop && kotlin.math.abs(event.y - downY) <= touchSlop
+                // Accept a tap that starts or ends inside the same highlighted span; micro-misses at edges were silent.
+                val candidate = pressedSpan ?: if (shortTap && withinSlop && upOffset != null) highlightSpanAt(view, upOffset) else null
+                pressedSpan = null
                 if (candidate != null && shortTap && withinSlop) {
                     val text = view.text as? Spannable
                     val start = text?.getSpanStart(candidate) ?: -1
                     val end = text?.getSpanEnd(candidate) ?: -1
-                    val offset = textOffsetAt(view, event.x, event.y)
-                    if (start >= 0 && offset != null && offset in start until end) {
+                    if (start >= 0 && upOffset != null && upOffset in start until end) {
                         onHighlightTap(candidate.highlightId)
                         true
                     } else false
@@ -621,9 +681,14 @@ private fun installKnowledgeSelection(
     }
 }
 
-private class KnowledgeHighlightClickSpan(val highlightId: String) : ClickableSpan() {
-    override fun onClick(widget: View) = Unit
-    override fun updateDrawState(ds: TextPaint) { ds.isUnderlineText = false }
+private fun highlightSpanAt(view: TextView, offset: Int): KnowledgeHighlightClickSpan? {
+    val text = view.text as? Spannable ?: return null
+    return text.getSpans(0, text.length, KnowledgeHighlightClickSpan::class.java)
+        .firstOrNull { offset >= text.getSpanStart(it) && offset < text.getSpanEnd(it) }
+}
+
+private class KnowledgeHighlightClickSpan(val highlightId: String) : CharacterStyle() {
+    override fun updateDrawState(tp: TextPaint) { tp.isUnderlineText = false }
 }
 
 private fun textOffsetAt(view: TextView, x: Float, y: Float): Int? {
