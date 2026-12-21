@@ -6,7 +6,7 @@ import java.util.Locale
 
 object ChatText {
 
-    private val whitespace = Regex("\\s+")
+    private val whitespace = Regex("[\\s\\p{Zs}]+")
 
     fun normalize(value: String): String =
         Normalizer.normalize(value, Normalizer.Form.NFKC)

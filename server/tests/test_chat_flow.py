@@ -25,7 +25,7 @@ def test_db_migration_is_idempotent(settings: Settings) -> None:
     init_db(settings.db_path)
     conn = connect(settings.db_path)
     try:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
         tables = {
             row["name"]
             for row in conn.execute(

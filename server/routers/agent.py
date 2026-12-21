@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import mimetypes
+import os
 import shutil
 import sqlite3
 from datetime import timedelta
@@ -15,7 +15,7 @@ from starlette.datastructures import UploadFile
 from ..config import Settings
 from ..deps import get_db, get_settings, require_pc
 from ..schemas import FailRequest
-from .. import notify
+from .. import sync_events
 from ..storage import (
     RESULT_FILE_NAMES,
     extract_summary,
@@ -23,27 +23,62 @@ from ..storage import (
     notes_rel_dir,
 )
 from ..utils import iso, new_id, parse_iso, utcnow
-from .common import get_recording
+from ..uploads import sync_directory
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 
 
-def _reap_expired(db: sqlite3.Connection, settings: Settings, now: str) -> None:
+def _reap_expired(db: sqlite3.Connection, settings: Settings, now: str, user_id: str) -> None:
     db.execute(
         "UPDATE jobs SET status='queued', lease_owner=NULL, lease_expires_at=NULL "
-        "WHERE status='leased' AND lease_expires_at < ? AND attempts < ?",
-        (now, settings.max_attempts),
+        "WHERE user_id=? AND status='leased' AND lease_expires_at < ? AND attempts < ?",
+        (user_id, now, settings.max_attempts),
     )
     db.execute(
         "UPDATE jobs SET status='failed', lease_owner=NULL, lease_expires_at=NULL, "
-        "finished_at=? WHERE status='leased' AND lease_expires_at < ? AND attempts >= ?",
-        (now, now, settings.max_attempts),
+        "finished_at=? WHERE user_id=? AND status='leased' AND lease_expires_at < ? AND attempts >= ?",
+        (now, user_id, now, settings.max_attempts),
     )
     db.execute(
-        "UPDATE recordings SET status='failed' WHERE id IN ("
-        "SELECT recording_id FROM jobs WHERE status='failed' AND finished_at=?)",
-        (now,),
+        "UPDATE recordings SET status='failed' WHERE user_id=? AND id IN ("
+        "SELECT recording_id FROM jobs WHERE user_id=? AND status='failed' AND finished_at=?)",
+        (user_id, user_id, now),
     )
+
+
+def _attempt(request: Request) -> int:
+    try:
+        value = int(request.headers.get("X-Job-Attempt", ""))
+        if value > 0:
+            return value
+    except ValueError:
+        pass
+    raise HTTPException(status_code=409, detail="请升级 PC 客户端并携带当前任务尝试号")
+
+
+def _owned_job(db, job_id, device):
+    job = db.execute("SELECT * FROM jobs WHERE id=? AND user_id=?",
+                     (job_id, device["user_id"])).fetchone()
+    if job is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    return job
+
+
+def _valid_lease(job, device, attempt):
+    if (job["status"] != "leased" or job["lease_owner"] != device["id"]
+            or job["attempts"] != attempt):
+        raise HTTPException(status_code=409, detail="任务租约或尝试号不属于当前设备")
+    if not job["lease_expires_at"] or parse_iso(job["lease_expires_at"]) <= utcnow():
+        raise HTTPException(status_code=409, detail="任务租约已过期")
+
+
+def _done_response(db, job):
+    note = db.execute("SELECT id FROM notes WHERE job_id=? AND user_id=?",
+                      (job["id"], job["user_id"])).fetchone()
+    if note is None:
+        raise HTTPException(status_code=409, detail="任务已结束但笔记不可用")
+    return {"job_id": job["id"], "note_id": note["id"],
+            "recording_id": job["recording_id"], "status": "done", "duplicate": True}
 
 
 @router.get("/jobs/next")
@@ -55,27 +90,13 @@ def next_job(
     now = iso()
     db.execute("BEGIN IMMEDIATE")
     try:
-        db.execute(
-            "UPDATE jobs SET status='queued', lease_owner=NULL, lease_expires_at=NULL "
-            "WHERE status='leased' AND lease_expires_at < ? AND attempts < ?",
-            (now, settings.max_attempts),
-        )
-        db.execute(
-            "UPDATE jobs SET status='failed', lease_owner=NULL, lease_expires_at=NULL, "
-            "finished_at=? WHERE status='leased' AND lease_expires_at < ? AND attempts >= ?",
-            (now, now, settings.max_attempts),
-        )
-        db.execute(
-            "UPDATE recordings SET status='failed' WHERE id IN ("
-            "SELECT recording_id FROM jobs WHERE status='failed' AND finished_at=?)",
-            (now,),
-        )
+        _reap_expired(db, settings, now, device["user_id"])
         row = db.execute(
             "SELECT j.id AS job_id, j.attempts AS job_attempts, j.created_at AS job_created_at, "
             "r.* FROM jobs j JOIN recordings r ON r.id=j.recording_id "
-            "WHERE j.status='queued' AND j.attempts < ? "
+            "WHERE j.user_id=? AND r.user_id=? AND j.status='queued' AND j.attempts < ? "
             "ORDER BY j.created_at LIMIT 1",
-            (settings.max_attempts,),
+            (device["user_id"], device["user_id"], settings.max_attempts),
         ).fetchone()
         if row is None:
             db.commit()
@@ -85,24 +106,26 @@ def next_job(
         updated = db.execute(
             "UPDATE jobs SET status='leased', lease_owner=?, lease_expires_at=?, "
             "last_heartbeat_at=?, started_at=COALESCE(started_at, ?), attempts=attempts+1, error=NULL "
-            "WHERE id=? AND status='queued' AND attempts < ?",
+            "WHERE id=? AND user_id=? AND status='queued' AND attempts < ?",
             (
                 device["id"],
                 lease_expires,
                 now,
                 now,
                 row["job_id"],
+                device["user_id"],
                 settings.max_attempts,
             ),
         )
         if updated.rowcount != 1:
             db.rollback()
             return Response(status_code=204)
-        db.execute("UPDATE recordings SET status='processing' WHERE id=?", (row["id"],))
+        db.execute("UPDATE recordings SET status='processing' WHERE id=? AND user_id=?",
+                   (row["id"], device["user_id"]))
         db.execute(
-            "INSERT INTO events(id, job_id, type, message, created_at) "
-            "VALUES (?, ?, 'leased', ?, ?)",
-            (new_id("evt"), row["job_id"], f"领取任务：{device['name']}", now),
+            "INSERT INTO events(id, user_id, job_id, type, message, created_at) "
+            "VALUES (?, ?, ?, 'leased', ?, ?)",
+            (new_id("evt"), device["user_id"], row["job_id"], f"领取任务：{device['name']}", now),
         )
         db.commit()
     except Exception:
@@ -137,13 +160,13 @@ def queued_jobs(
 ):
     now = iso()
     with db:
-        _reap_expired(db, settings, now)
+        _reap_expired(db, settings, now, device["user_id"])
     rows = db.execute(
         "SELECT j.id AS job_id, j.attempts AS job_attempts, j.created_at AS job_created_at, "
         "r.* FROM jobs j JOIN recordings r ON r.id=j.recording_id "
-        "WHERE j.status='queued' AND j.attempts < ? "
+        "WHERE j.user_id=? AND r.user_id=? AND j.status='queued' AND j.attempts < ? "
         "ORDER BY j.created_at LIMIT ?",
-        (settings.max_attempts, limit),
+        (device["user_id"], device["user_id"], settings.max_attempts, limit),
     ).fetchall()
     return {
         "items": [
@@ -172,32 +195,80 @@ async def notifications(
     since: int = Query(default=0, ge=0),
     wait: int = Query(default=300, ge=0, le=300),
     device: dict = Depends(require_pc),
+    settings: Settings = Depends(get_settings),
 ):
-    version = notify.current_version()
-    if wait and version <= since:
-        await asyncio.to_thread(notify.wait_for_change, since, float(wait))
-        version = notify.current_version()
-    return {"version": version, "changed": version > since}
+    return await sync_events.poll(settings.db_path, device["user_id"], "notes", since, float(wait))
 
 
 @router.post("/jobs/{job_id}/heartbeat")
 def heartbeat(
     job_id: str,
+    request: Request,
     device: dict = Depends(require_pc),
     db: sqlite3.Connection = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
+    job = _owned_job(db, job_id, device)
+    attempt = _attempt(request)
+    _valid_lease(job, device, attempt)
     now = iso()
     expires = iso(utcnow() + timedelta(seconds=settings.lease_seconds))
     with db:
         changed = db.execute(
             "UPDATE jobs SET lease_expires_at=?, last_heartbeat_at=? "
-            "WHERE id=? AND status='leased' AND lease_owner=? AND lease_expires_at > ?",
-            (expires, now, job_id, device["id"], now),
+            "WHERE id=? AND user_id=? AND status='leased' AND lease_owner=? "
+            "AND attempts=? AND lease_expires_at > ?",
+            (expires, now, job_id, device["user_id"], device["id"], attempt, now),
         )
     if changed.rowcount != 1:
         raise HTTPException(status_code=409, detail="任务租约已失效")
     return {"job_id": job_id, "lease_expires_at": expires}
+
+
+@router.post("/jobs/{job_id}/claim")
+def claim_job(
+    job_id: str,
+    device: dict = Depends(require_pc),
+    db: sqlite3.Connection = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+):
+    """Claim a prefetched result immediately before its online publication."""
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        _reap_expired(db, settings, iso(), device["user_id"])
+        job = _owned_job(db, job_id, device)
+        if job["status"] == "done":
+            response = _done_response(db, job)
+            db.commit()
+            return response
+        expires, now = iso(utcnow() + timedelta(seconds=settings.lease_seconds)), iso()
+        if job["status"] == "leased" and job["lease_owner"] == device["id"]:
+            _valid_lease(job, device, job["attempts"])
+            db.execute("UPDATE jobs SET lease_expires_at=?, last_heartbeat_at=? WHERE id=? AND user_id=?",
+                       (expires, now, job_id, device["user_id"]))
+            attempt = job["attempts"]
+        elif job["status"] == "queued" and job["attempts"] < settings.max_attempts:
+            db.execute(
+                "UPDATE jobs SET status='leased', lease_owner=?, lease_expires_at=?, "
+                "last_heartbeat_at=?, started_at=COALESCE(started_at,?), attempts=attempts+1, error=NULL "
+                "WHERE id=? AND user_id=? AND status='queued'",
+                (device["id"], expires, now, now, job_id, device["user_id"]),
+            )
+            db.execute("UPDATE recordings SET status='processing' WHERE id=? AND user_id=?",
+                       (job["recording_id"], device["user_id"]))
+            db.execute(
+                "INSERT INTO events(id,user_id,job_id,type,message,created_at) VALUES (?,?,?,'leased',?,?)",
+                (new_id("evt"), device["user_id"], job_id, f"领取结果发布租约：{device['name']}", now),
+            )
+            attempt = job["attempts"] + 1
+        else:
+            raise HTTPException(status_code=409, detail="任务已有其他租约或已结束")
+        db.commit()
+        return {"job_id": job_id, "recording_id": job["recording_id"], "status": "leased",
+                "attempts": attempt, "lease_expires_at": expires, "lease_seconds": settings.lease_seconds}
+    except Exception:
+        db.rollback()
+        raise
 
 
 @router.get("/recordings/{recording_id}/audio")
@@ -207,7 +278,8 @@ def agent_download_audio(
     db: sqlite3.Connection = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
-    row = db.execute("SELECT * FROM recordings WHERE id=?", (recording_id,)).fetchone()
+    row = db.execute("SELECT * FROM recordings WHERE id=? AND user_id=?",
+                     (recording_id, device["user_id"])).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="录音不存在")
     if not row["audio_path"] or row["audio_deleted_at"]:
@@ -228,36 +300,17 @@ async def upload_result(
     db: sqlite3.Connection = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
-    job = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
-    if job is None:
-        raise HTTPException(status_code=404, detail="任务不存在")
+    job = _owned_job(db, job_id, device)
     recording = db.execute(
-        "SELECT * FROM recordings WHERE id=?", (job["recording_id"],)
+        "SELECT * FROM recordings WHERE id=? AND user_id=?", (job["recording_id"], device["user_id"])
     ).fetchone()
+    if recording is None:
+        raise HTTPException(status_code=404, detail="录音不存在")
 
     if job["status"] == "done":
-        note = db.execute("SELECT * FROM notes WHERE job_id=?", (job_id,)).fetchone()
-        if note is not None:
-            return {
-                "job_id": job_id,
-                "note_id": note["id"],
-                "recording_id": job["recording_id"],
-                "status": "done",
-                "duplicate": True,
-            }
-
-    leased_by_device = (
-        job["status"] == "leased" and job["lease_owner"] == device["id"]
-    )
-    queued = job["status"] == "queued" and job["lease_owner"] is None
-    if not (leased_by_device or queued):
-        raise HTTPException(status_code=409, detail="任务租约不属于当前设备")
-    if (
-        leased_by_device
-        and job["lease_expires_at"]
-        and parse_iso(job["lease_expires_at"]) <= utcnow()
-    ):
-        raise HTTPException(status_code=409, detail="任务租约已过期")
+        return _done_response(db, job)
+    attempt = _attempt(request)
+    _valid_lease(job, device, attempt)
 
     form = await request.form()
     uploads = form.getlist("files")
@@ -268,6 +321,8 @@ async def upload_result(
     temp_dir.mkdir(parents=True, exist_ok=False)
     total = 0
     seen: set[str] = set()
+    final_dir = None
+    committed = False
     try:
         for item in uploads:
             if not isinstance(item, UploadFile):
@@ -292,6 +347,8 @@ async def upload_result(
                     if total > settings.max_result_total_bytes:
                         raise HTTPException(status_code=413, detail="结果文件总大小超限")
                     handle.write(block)
+                handle.flush()
+                os.fsync(handle.fileno())
             await item.close()
             if size == 0:
                 raise HTTPException(status_code=400, detail=f"{name} 为空")
@@ -316,7 +373,10 @@ async def upload_result(
             if summary_status == "ready":
                 raise HTTPException(status_code=400, detail="缺少 minutes.md")
             label = "待总结" if summary_status == "pending" else "仅转写"
-            minutes_path.write_text(f"# {label} · 逐字稿已就绪", encoding="utf-8")
+            with minutes_path.open("w", encoding="utf-8") as handle:
+                handle.write(f"# {label} · 逐字稿已就绪")
+                handle.flush()
+                os.fsync(handle.fileno())
         minutes = minutes_path.read_text(encoding="utf-8")
         content_type = meta.get("content_type") or meta.get("type") or recording["content_type"]
         if content_type not in {"meeting", "course"}:
@@ -327,38 +387,49 @@ async def upload_result(
         summary = str(meta.get("summary") or "").strip() or extract_summary(minutes)
 
         now = utcnow()
-        rel_dir = notes_rel_dir(now, job_id)
+        note_id = new_id("note")
+        rel_dir = notes_rel_dir(now, job_id) / note_id
         final_dir = settings.notes_dir / rel_dir
         final_dir.parent.mkdir(parents=True, exist_ok=True)
-        if final_dir.exists():
-            shutil.rmtree(final_dir, ignore_errors=True)
-        shutil.move(str(temp_dir), str(final_dir))
+        sync_directory(temp_dir)
+        from ..uploads import replace_published_directory
+        replace_published_directory(temp_dir, final_dir)
+        sync_directory(final_dir.parent)
 
         files = []
         for path in sorted(final_dir.iterdir()):
             if path.is_file() and path.name in RESULT_FILE_NAMES:
                 files.append({"name": path.name, "size_bytes": path.stat().st_size})
 
-        note_id = new_id("note")
-        with db:
-            db.execute(
+        # Receive/write bytes outside the transaction; recheck the fence only
+        # when publishing. Every attempt has its own directory, so a stale
+        # upload cannot alter files referenced by a newer successful result.
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            current = _owned_job(db, job_id, device)
+            if current["status"] == "done":
+                response = _done_response(db, current)
+                db.commit()
+                return response
+            _valid_lease(current, device, attempt)
+            changed = db.execute(
                 "UPDATE jobs SET status='done', finished_at=?, lease_owner=NULL, "
-                "lease_expires_at=NULL, error=NULL WHERE id=?",
-                (iso(now), job_id),
+                "lease_expires_at=NULL, error=NULL WHERE id=? AND user_id=? "
+                "AND status='leased' AND lease_owner=? AND attempts=? AND lease_expires_at > ?",
+                (iso(now), job_id, device["user_id"], device["id"], attempt, iso()),
+            ).rowcount
+            if changed != 1:
+                raise HTTPException(status_code=409, detail="任务租约已失效")
+            db.execute(
+                "UPDATE recordings SET status='done' WHERE id=? AND user_id=?",
+                (job["recording_id"], device["user_id"]),
             )
             db.execute(
-                "UPDATE recordings SET status='done' WHERE id=?",
-                (job["recording_id"],),
-            )
-            db.execute(
-                "INSERT INTO notes(id, job_id, content_type, topic, summary, dir_rel, "
-                "files_json, created_at, updated_at, summary_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(job_id) DO UPDATE SET content_type=excluded.content_type, "
-                "summary_status=excluded.summary_status, "
-                "topic=excluded.topic, summary=excluded.summary, dir_rel=excluded.dir_rel, "
-                "files_json=excluded.files_json, updated_at=excluded.updated_at",
+                "INSERT INTO notes(id, user_id, job_id, content_type, topic, summary, dir_rel, "
+                "files_json, created_at, updated_at, summary_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     note_id,
+                    device["user_id"],
                     job_id,
                     content_type,
                     topic,
@@ -371,10 +442,22 @@ async def upload_result(
                 ),
             )
             db.execute(
-                "INSERT INTO events(id, job_id, type, message, created_at) "
-                "VALUES (?, ?, 'done', ?, ?)",
-                (new_id("evt"), job_id, "笔记回传完成", iso(now)),
+                "INSERT INTO events(id, user_id, job_id, type, message, created_at) "
+                "VALUES (?, ?, ?, 'done', ?, ?)",
+                (new_id("evt"), device["user_id"], job_id, "笔记回传完成", iso(now)),
             )
+            transcript_path = final_dir / "transcript.txt"
+            if transcript_path.is_file():
+                transcript_text = transcript_path.read_text(encoding="utf-8")
+                from ..organization import refresh_recording_classification
+                refresh_recording_classification(db,settings,job["recording_id"],device["user_id"],transcript_text)
+                from ..recording_tasks import sync_recording_tasks
+                sync_recording_tasks(db,settings,note_id,user_id=device["user_id"],transcript=transcript_text)
+            db.commit()
+            committed = True
+        except Exception:
+            db.rollback()
+            raise
         return {
             "job_id": job_id,
             "note_id": note_id,
@@ -385,53 +468,43 @@ async def upload_result(
     finally:
         if temp_dir.exists():
             shutil.rmtree(temp_dir, ignore_errors=True)
+        if final_dir is not None and not committed:
+            shutil.rmtree(final_dir, ignore_errors=True)
 
 
 @router.post("/jobs/{job_id}/fail")
 def fail_job(
     job_id: str,
     payload: FailRequest,
+    request: Request,
     device: dict = Depends(require_pc),
     db: sqlite3.Connection = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
-    job = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
-    if job is None:
-        raise HTTPException(status_code=404, detail="任务不存在")
+    job = _owned_job(db, job_id, device)
     if job["status"] == "done":
         return {"job_id": job_id, "status": "done"}
-    if job["status"] != "leased" or job["lease_owner"] != device["id"]:
-        raise HTTPException(status_code=409, detail="任务租约不属于当前设备")
-    if job["lease_expires_at"] and parse_iso(job["lease_expires_at"]) <= utcnow():
-        raise HTTPException(status_code=409, detail="任务租约已过期")
+    attempt = _attempt(request)
+    _valid_lease(job, device, attempt)
 
     now = iso()
     failed = job["attempts"] >= settings.max_attempts
     with db:
-        if failed:
-            db.execute(
-                "UPDATE jobs SET status='failed', lease_owner=NULL, lease_expires_at=NULL, "
-                "error=?, finished_at=? WHERE id=?",
-                (payload.error[:2000], now, job_id),
-            )
-            db.execute(
-                "UPDATE recordings SET status='failed' WHERE id=?",
-                (job["recording_id"],),
-            )
-        else:
-            db.execute(
-                "UPDATE jobs SET status='queued', lease_owner=NULL, lease_expires_at=NULL, "
-                "error=? WHERE id=?",
-                (payload.error[:2000], job_id),
-            )
-            db.execute(
-                "UPDATE recordings SET status='uploaded' WHERE id=?",
-                (job["recording_id"],),
-            )
+        changed = db.execute(
+            "UPDATE jobs SET status=?, lease_owner=NULL, lease_expires_at=NULL, error=?, finished_at=? "
+            "WHERE id=? AND user_id=? AND status='leased' AND lease_owner=? "
+            "AND attempts=? AND lease_expires_at > ?",
+            ("failed" if failed else "queued", payload.error[:2000], now if failed else None,
+             job_id, device["user_id"], device["id"], attempt, now),
+        ).rowcount
+        if changed != 1:
+            raise HTTPException(status_code=409, detail="任务租约已失效")
+        db.execute("UPDATE recordings SET status=? WHERE id=? AND user_id=?",
+                   ("failed" if failed else "uploaded", job["recording_id"], device["user_id"]))
         db.execute(
-            "INSERT INTO events(id, job_id, type, message, created_at) "
-            "VALUES (?, ?, 'failed', ?, ?)",
-            (new_id("evt"), job_id, payload.error[:2000], now),
+            "INSERT INTO events(id, user_id, job_id, type, message, created_at) "
+            "VALUES (?, ?, ?, 'failed', ?, ?)",
+            (new_id("evt"), device["user_id"], job_id, payload.error[:2000], now),
         )
     return {
         "job_id": job_id,

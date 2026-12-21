@@ -18,6 +18,7 @@ data class TodoItem(
     @SerialName("owner_confidence") val ownerConfidence: Double = 1.0,
     @SerialName("due_at") val dueAt: String? = null,
     @SerialName("due_date") val dueDate: String? = null,
+    @SerialName("due_timezone") val dueTimezone: String? = null,
     @SerialName("due_text") val dueText: String = "",
     @SerialName("due_precision") val duePrecision: String = "none",
     @SerialName("due_inferred") val dueInferred: Boolean = false,
@@ -34,11 +35,20 @@ data class TodoItem(
     @SerialName("source_client_msg_ids") val sourceClientMsgIds: List<String> = emptyList(),
     val localSenderHash: String? = null,
     val manuallyEdited: Boolean = false,
+    val localOwnershipEvidence: String? = null,
     val originalPostedAt: String? = null,
     val latestCorrection: String? = null,
     val lastCorrectionAt: String? = null,
     val reminderKey: String = id,
+    @SerialName("source_note_id") val sourceNoteId: String? = null,
+    @SerialName("prominence_started_at") val prominenceStartedAt: String? = null,
+    @SerialName("prominence_cancelled_at") val prominenceCancelledAt: String? = null,
 )
+
+/** Unknown suggestions need a recorded personal link before entering the personal view. */
+fun TodoItem.belongsInMyList(): Boolean = forMe ||
+    (status == "suggested" && assignee == "unknown" &&
+        (!localOwnershipEvidence.isNullOrBlank() || (sourceNoteId != null && ownerConfidence > 0)))
 
 @Serializable
 data class TodoNotificationResponse(
@@ -68,11 +78,14 @@ data class TodoCreateRequest(
     @SerialName("owner_confidence") val ownerConfidence: Double = 1.0,
     @SerialName("due_at") val dueAt: String? = null,
     @SerialName("due_date") val dueDate: String? = null,
+    @SerialName("due_timezone") val dueTimezone: String? = null,
     @SerialName("due_text") val dueText: String = "",
     @SerialName("due_precision") val duePrecision: String = "none",
     @SerialName("due_inferred") val dueInferred: Boolean = false,
     val priority: String = "normal",
     val evidence: String = "",
+    @SerialName("source_note_id") val sourceNoteId: String? = null,
+    @SerialName("prominence_started_at") val prominenceStartedAt: String? = null,
 )
 
 @Serializable
@@ -85,6 +98,7 @@ data class TodoUpdateRequest(
     @SerialName("owner_confidence") val ownerConfidence: Double? = null,
     @SerialName("due_at") val dueAt: String? = null,
     @SerialName("due_date") val dueDate: String? = null,
+    @SerialName("due_timezone") val dueTimezone: String? = null,
     @SerialName("due_text") val dueText: String? = null,
     @SerialName("due_precision") val duePrecision: String? = null,
     @SerialName("due_inferred") val dueInferred: Boolean? = null,
@@ -92,6 +106,7 @@ data class TodoUpdateRequest(
     val status: String? = null,
     val evidence: String? = null,
     @SerialName("client_updated_at") val clientUpdatedAt: String? = null,
+    @SerialName("prominence_cancelled_at") val prominenceCancelledAt: String? = null,
 )
 
 @Serializable

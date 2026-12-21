@@ -3,25 +3,31 @@ package com.meetingnotes.app.ui
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,13 +41,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.meetingnotes.app.MeetingApp
 import com.meetingnotes.app.capture.CaptureUploadScheduler
 import com.meetingnotes.app.capture.ChatHealthReporter
 import com.meetingnotes.app.notify.DailyDigestScheduler
 import com.meetingnotes.app.sync.TodoSyncScheduler
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun CaptureSettingsScreen(
@@ -52,6 +62,7 @@ fun CaptureSettingsScreen(
     val container = (context.applicationContext as MeetingApp).container
     val scope = rememberCoroutineScope()
     val sources by container.chatSources.items.collectAsState()
+    val todoStorageIssue by container.todoStore.storageIssue.collectAsState()
     val buffer = container.captureBuffer.state.collectAsState()
 
     var captureEnabled by remember { mutableStateOf(container.settings.chatCaptureEnabled) }
@@ -59,29 +70,68 @@ fun CaptureSettingsScreen(
     var showAdd by remember { mutableStateOf(false) }
     var newApp by remember { mutableStateOf("wechat") }
     var newTitle by remember { mutableStateOf("") }
+    var confirmBufferClear by remember { mutableStateOf(false) }
     var confirmPurge by remember { mutableStateOf(false) }
     var confirmTodos by remember { mutableStateOf(false) }
+    var dataActionBusy by remember { mutableStateOf(false) }
+    var dataActionMessage by remember { mutableStateOf<String?>(null) }
+    var dataActionFailed by remember { mutableStateOf(false) }
+
+    fun performDataAction(successMessage: String, failureMessage: String, action: suspend () -> Unit) {
+        if (dataActionBusy) return
+        dataActionBusy = true
+        dataActionMessage = null
+        dataActionFailed = false
+        scope.launch {
+            try {
+                action()
+                dataActionMessage = successMessage
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (_: Exception) {
+                dataActionMessage = failureMessage
+                dataActionFailed = true
+            } finally {
+                dataActionBusy = false
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (!container.settings.isPaired) return@LaunchedEffect
         runCatching { container.chatSources.sync(container.api) }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 760.dp)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
             }
-            Text("聊天待办采集", style = MaterialTheme.typography.titleLarge)
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text("消息筛选与提醒", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                Text("聊天待办采集", style = MaterialTheme.typography.titleLarge)
+            }
         }
 
         CaptureHealthCard()
+        todoStorageIssue?.let {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                Text(
+                    it,
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
 
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -91,7 +141,14 @@ fun CaptureSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().toggleable(
+                        value = captureEnabled,
+                        role = Role.Switch,
+                        onValueChange = {
+                            captureEnabled = it
+                            container.settings.chatCaptureEnabled = it
+                        },
+                    ),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -105,10 +162,7 @@ fun CaptureSettingsScreen(
                     }
                     Switch(
                         checked = captureEnabled,
-                        onCheckedChange = {
-                            captureEnabled = it
-                            container.settings.chatCaptureEnabled = it
-                        },
+                        onCheckedChange = null,
                     )
                 }
                 val access = ChatHealthReporter.isNotificationAccessEnabled(context)
@@ -164,11 +218,17 @@ fun CaptureSettingsScreen(
                     TextButton(onClick = { showAdd = true }) { Text("新增") }
                 }
                 if (sources.isEmpty()) {
-                    Text(
-                        "点右上角「新增」，填写与微信或企业微信通知一致的会话标题。未选会话不会保存正文。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = MaterialTheme.shapes.medium,
+                    ) {
+                        Text(
+                            "还没有白名单会话。点「新增」，填写与微信或企业微信通知一致的会话标题；未选会话不会保存正文。",
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 Text("手机收到消息就会先判断。设置每个会话里的身份，减少错认和漏报。", style = MaterialTheme.typography.bodySmall)
                 sources.forEach { source ->
@@ -192,6 +252,7 @@ fun CaptureSettingsScreen(
                         )
                     }
                     if (source.enabled) IdentityEditor(source.app, source.title)
+                    if (source != sources.last()) HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                 }
             }
         }
@@ -204,7 +265,16 @@ fun CaptureSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().toggleable(
+                        value = digestEnabled,
+                        role = Role.Switch,
+                        onValueChange = {
+                            digestEnabled = it
+                            container.settings.digestEnabled = it
+                            if (it) DailyDigestScheduler.schedule(context)
+                            else DailyDigestScheduler.cancel(context)
+                        },
+                    ),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -218,12 +288,7 @@ fun CaptureSettingsScreen(
                     }
                     Switch(
                         checked = digestEnabled,
-                        onCheckedChange = {
-                            digestEnabled = it
-                            container.settings.digestEnabled = it
-                            if (it) DailyDigestScheduler.schedule(context)
-                            else DailyDigestScheduler.cancel(context)
-                        },
+                        onCheckedChange = null,
                     )
                 }
             }
@@ -238,20 +303,34 @@ fun CaptureSettingsScreen(
             ) {
                 Text("数据管理", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "原文缓存有效期 24 小时，过期后不再补传。待办、最多 200 字原始依据和简短改期记录会保留。",
+                    "本机聊天原文最多缓存 24 小时。清除会删除尚未上传的消息正文；已生成待办和服务器记录不受影响。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                OutlinedButton(onClick = { scope.launch(kotlinx.coroutines.Dispatchers.IO) { container.captureBuffer.clear() } }) {
+                OutlinedButton(onClick = { confirmBufferClear = true }, enabled = !dataActionBusy) {
                     Text("清除本机聊天缓冲")
                 }
-                OutlinedButton(onClick = { confirmPurge = true }) {
+                OutlinedButton(onClick = { confirmPurge = true }, enabled = !dataActionBusy) {
                     Text("清除服务器聊天数据", color = MaterialTheme.colorScheme.error)
                 }
-                OutlinedButton(onClick = { confirmTodos = true }) {
+                OutlinedButton(onClick = { confirmTodos = true }, enabled = !dataActionBusy) {
                     Text("删除全部待办", color = MaterialTheme.colorScheme.error)
                 }
+                if (dataActionBusy) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(strokeWidth = 2.dp)
+                        Text("正在处理…", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                dataActionMessage?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (dataActionFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
+        }
         }
     }
 
@@ -301,15 +380,44 @@ fun CaptureSettingsScreen(
         )
     }
 
+    if (confirmBufferClear) {
+        AlertDialog(
+            onDismissRequest = { confirmBufferClear = false },
+            title = { Text("清除本机聊天缓冲？") },
+            text = { Text("会删除尚未上传的消息正文和本机去重记录，清除后无法由本机补传。已生成待办和服务器数据不会删除。") },
+            confirmButton = {
+                TextButton(
+                    enabled = !dataActionBusy,
+                    onClick = {
+                        confirmBufferClear = false
+                        performDataAction(
+                            "本机聊天缓冲已清除。",
+                            "本机缓冲未能清除，请稍后重试。",
+                        ) {
+                            val cleared = withContext(Dispatchers.IO) { container.captureBuffer.clear() }
+                            check(cleared)
+                        }
+                    },
+                ) { Text("清除本机缓冲", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmBufferClear = false }) { Text("保留消息") }
+            },
+        )
+    }
+
     if (confirmPurge) {
         AlertDialog(
             onDismissRequest = { confirmPurge = false },
             title = { Text("清除服务器聊天数据？") },
             text = { Text("会删除本设备上传的聊天原文和批次，保留已生成的待办。") },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(enabled = !dataActionBusy, onClick = {
                     confirmPurge = false
-                    scope.launch { runCatching { container.api.purgeChatData() } }
+                    performDataAction(
+                        "服务器聊天原文和批次已清除，已生成待办保留。",
+                        "未收到服务器完成确认。请刷新后核对，再决定是否重试。",
+                    ) { container.api.purgeChatData() }
                 }) { Text("清除", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
@@ -324,11 +432,16 @@ fun CaptureSettingsScreen(
             title = { Text("删除全部待办？") },
             text = { Text("会同步软删除服务器上的全部待办。") },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(enabled = !dataActionBusy, onClick = {
                     confirmTodos = false
-                    container.todoStore.replaceAll(emptyList())
-                    TodoSyncScheduler.enqueue(context)
-                    scope.launch { runCatching { container.api.deleteAllTodos() } }
+                    performDataAction(
+                        "服务器已软删除全部待办，本机列表已清空。",
+                        "没有完成删除确认。请刷新待办，核对本机和服务器状态后再重试。",
+                    ) {
+                        container.api.deleteAllTodos()
+                        withContext(Dispatchers.IO) { container.todoStore.replaceAll(emptyList()) }
+                        TodoSyncScheduler.enqueue(context)
+                    }
                 }) { Text("删除", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {

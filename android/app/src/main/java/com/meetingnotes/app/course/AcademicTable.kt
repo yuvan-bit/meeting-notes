@@ -132,20 +132,21 @@ private fun parsePeriods(periods: String): List<Pair<String, String>> {
     }
 }
 
-private fun lessonTime(section: String, begin: String, end: String, slots: List<Pair<String, String>>): Pair<String, String> {
+internal fun readSchoolPeriods(text: String): List<SchoolPeriod> =
+    parsePeriods(text).map { SchoolPeriod(it.first, it.second) }
+
+private data class TableLessonTime(val start: String, val end: String, val periodStart: Int? = null, val periodEnd: Int? = null)
+
+private fun lessonTime(section: String, begin: String, end: String): TableLessonTime {
     val explicit = if (begin.isNotBlank() || end.isNotBlank()) timeRange(begin, end) else null
-    if (section.isBlank()) return explicit ?: errorTable("请填写上课时间或节次")
+    if (section.isBlank()) return explicit?.let { TableLessonTime(it.first, it.second) } ?: errorTable("请填写上课时间或节次")
     val input = normalized(section)
     require(!splitNumber.containsMatchIn(input)) { "连续节次请用短横线连接" }
     val match = sectionPattern.matchEntire(input.replace(gaps, "")) ?: errorTable("节次请填 1 或 1-2，非连续节次请分行")
     val a = match.groupValues[1].toInt()
     val b = match.groupValues[2].toIntOrNull() ?: a
-    require(a in 1..b) { "节次范围无效" }
-    if (slots.isEmpty()) return explicit ?: errorTable("课表只提供了节次，请填写学校作息，每行一节，如 08:00-08:45")
-    require(b <= slots.size) { "学校作息需填写到第 $b 节" }
-    val range = slots[a - 1].first to slots[b - 1].second
-    require(explicit == null || explicit == range) { "节次与起止时间不一致" }
-    return range
+    require(a in 1..b && b <= 30) { "节次范围应为 1 至 30 节" }
+    return TableLessonTime(explicit?.first.orEmpty(), explicit?.second.orEmpty(), a, b)
 }
 
 internal fun parseAcademicTable(rows: List<List<String>>, first: LocalDate, weeks: Int, periods: String): Semester {
@@ -175,10 +176,10 @@ internal fun parseAcademicTable(rows: List<List<String>>, first: LocalDate, week
             val day = weekdayPattern.matchEntire(normalized(field("星期")))?.groupValues?.get(1)
                 ?: errorTable("星期请填周一至周日或 1 至 7")
             val offset = day.toIntOrNull()?.minus(1) ?: "一二三四五六日".indexOf(day.replace('天', '日'))
-            val (start, end) = lessonTime(field("节次"), field("开始"), field("结束"), slots)
+            val time = lessonTime(field("节次"), field("开始"), field("结束"))
             for (week in expandWeeks(field("周次"), weeks, field("单双周"))) {
                 val date = first.plusDays(7L * (week - 1) + offset)
-                lessons.add(Lesson(title, date.toString(), start, end, location, teacher, week))
+                lessons.add(Lesson(title, date.toString(), time.start, time.end, location, teacher, week, time.periodStart, time.periodEnd))
                 require(lessons.size <= 5000) { "整学期课次超过 5000 次" }
             }
         } catch (e: IllegalArgumentException) {
@@ -186,7 +187,9 @@ internal fun parseAcademicTable(rows: List<List<String>>, first: LocalDate, week
         }
     }
     require(lessons.isNotEmpty()) { "未找到课程明细" }
-    val result = Semester(1, first.toString(), weeks, lessons.sortedWith(compareBy({ it.date }, { it.start }, { it.title })))
+    val result = Semester(2, first.toString(), weeks,
+        lessons.sortedWith(compareBy({ it.date }, { it.start }, { it.periodStart ?: 31 }, { it.title })),
+        periods = slots.map { SchoolPeriod(it.first, it.second) })
     require(Json.encodeToString(result).encodeToByteArray().size <= MAX_TABLE_BYTES) { "展开后的课表超过 2 MiB" }
     return result
 }

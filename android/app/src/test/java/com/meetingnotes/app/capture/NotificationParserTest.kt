@@ -3,6 +3,7 @@ package com.meetingnotes.app.capture
 import com.meetingnotes.app.data.chat.ChatSourceItem
 import com.meetingnotes.app.data.chat.NotificationWindow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -69,6 +70,28 @@ class NotificationParserTest {
         val invisible = raw(messages = listOf(RawMessage("乙", "3条新消息", 900))).copy(history = history)
         assertTrue(NotificationParser.parse(invisible, sources).messages.isEmpty())
         assertTrue(NotificationParser.parse(raw(text = null).copy(history = history), sources).messages.isEmpty())
+    }
+
+    @Test
+    fun bigPictureRequiresAnUnambiguousOriginalSingleMessage() {
+        val single = raw(messages = listOf(RawMessage("老师", "[图片]", 900)))
+        val accepted = NotificationParser.parse(single, sources, nowMs = 1050, enabledSinceMs = 800).messages
+        assertTrue(NotificationParser.canUseBigPicture(single, accepted))
+        val olderSibling = single.copy(messages = listOf(RawMessage("老师", "[图片]", 700)) + single.messages)
+        val afterFilter = NotificationParser.parse(olderSibling, sources, nowMs = 1050, enabledSinceMs = 800).messages
+        assertEquals(1, afterFilter.size)
+        assertFalse(NotificationParser.canUseBigPicture(olderSibling, afterFilter))
+        val hiddenSibling = single.copy(messages = single.messages + RawMessage("老师", "你收到一条新消息", 950))
+        val visibleOnly = NotificationParser.parse(hiddenSibling, sources, nowMs = 1050).messages
+        assertEquals(1, visibleOnly.size)
+        assertFalse(NotificationParser.canUseBigPicture(hiddenSibling, visibleOnly))
+        val plain = raw(text = "[图片]")
+        assertTrue(NotificationParser.canUseBigPicture(plain, NotificationParser.parse(plain, sources).messages))
+        val lines = raw(textLines = listOf("老师：[图片]", "你收到一条新消息"))
+        assertFalse(NotificationParser.canUseBigPicture(lines, NotificationParser.parse(lines, sources).messages))
+        val counted = plain.copy(title = "[3条新消息] 项目群")
+        assertFalse(NotificationParser.canUseBigPicture(counted, NotificationParser.parse(counted, sources).messages))
+        assertFalse(NotificationParser.canUseBigPicture(single.copy(isGroupSummary = true), accepted))
     }
 
     @Test
@@ -241,6 +264,21 @@ class NotificationParserTest {
             nowMs = now,
         )
         assertEquals("家庭群", result.messages.single().title)
+        assertEquals("sr_3", result.messages.single().stableSourceId)
+    }
+
+    @Test fun localWhitelistEntryDoesNotImplyStableServerSourceId() {
+        val local = ChatSourceItem(id = "local_temporary", app = "wechat", title = "项目群")
+        val result = NotificationParser.parse(raw(), listOf(local), nowMs = now).messages.single()
+        assertNull(result.stableSourceId)
+    }
+
+    @Test fun staleSourceDirectoryCanCaptureButCannotGrantServerSourceIdentity() {
+        val result = NotificationParser.parse(
+            raw(), sources, nowMs = now, allowStableSourceIds = false,
+        ).messages.single()
+        assertNull(result.stableSourceId)
+        assertEquals("项目群", result.title)
     }
 
     @Test

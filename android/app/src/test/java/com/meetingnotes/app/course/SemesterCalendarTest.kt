@@ -75,4 +75,25 @@ class SemesterCalendarTest {
     fun weekOutsideSemesterIsRejected() {
         Semester(1, "2026-12-14", 2, emptyList()).daysForWeek(3)
     }
+
+    @Test
+    fun sectionOnlyDaysSortByPeriodAndUseInclusivePeriodConflictRanges() {
+        val first = lesson("2026-12-14", "", "", "A").copy(periodStart = 1, periodEnd = 2)
+        val overlap = lesson("2026-12-14", "", "", "B").copy(periodStart = 2, periodEnd = 3)
+        val following = lesson("2026-12-14", "", "", "C").copy(periodStart = 4, periodEnd = 5)
+        val term = Semester(2, "2026-12-14", 2, listOf(following, overlap, first))
+
+        assertEquals(listOf(first, overlap, following), term.daysForWeek(1).first().lessons)
+        assertEquals(setOf(1, 2), conflictingLessonIndexes(term.rows))
+    }
+
+    @Test
+    fun realTimesTakePriorityAndUnknownMixedSchedulesDoNotCreateGuessedConflicts() {
+        val first = lesson("2026-12-14", "08:10", "08:30", "A").copy(periodStart = 1, periodEnd = 1)
+        val second = lesson("2026-12-14", "08:30", "08:55", "B").copy(periodStart = 1, periodEnd = 1)
+        val unknown = lesson("2026-12-14", "", "", "C").copy(periodStart = 2, periodEnd = 2)
+        val clockOnly = lesson("2026-12-14", "09:00", "10:00", "D")
+
+        assertTrue(conflictingLessonIndexes(listOf(first, second, unknown, clockOnly)).isEmpty())
+    }
 }

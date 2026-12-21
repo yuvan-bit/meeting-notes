@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import sqlite3
 from datetime import timedelta
 
@@ -21,33 +20,35 @@ router = APIRouter(tags=["agent-chat"])
 MAX_RESULT_BYTES = 256 * 1024
 
 
-def _reap_expired(db: sqlite3.Connection, settings: Settings, now: str) -> None:
+def _reap_expired(db: sqlite3.Connection, settings: Settings, now: str, user_id: str) -> None:
     db.execute(
         "UPDATE chat_batches SET status='queued', lease_owner=NULL, "
         "lease_expires_at=NULL, error='租约过期' "
-        "WHERE status='processing' AND lease_expires_at < ? AND attempts < ?",
-        (now, settings.chat_max_attempts),
+        "WHERE user_id=? AND status='processing' AND lease_expires_at < ? AND attempts < ?",
+        (user_id, now, settings.chat_max_attempts),
     )
     db.execute(
         "UPDATE chat_batches SET status='failed', lease_owner=NULL, "
         "lease_expires_at=NULL, error='租约过期', finished_at=? "
-        "WHERE status='processing' AND lease_expires_at < ? AND attempts >= ?",
-        (now, now, settings.chat_max_attempts),
+        "WHERE user_id=? AND status='processing' AND lease_expires_at < ? AND attempts >= ?",
+        (now, user_id, now, settings.chat_max_attempts),
     )
 
 
 def _batch_sources(
-    db: sqlite3.Connection, batch_id: str
+    db: sqlite3.Connection, batch_id: str, user_id: str
 ) -> tuple[list[sqlite3.Row], list[sqlite3.Row], dict[str, str]]:
     messages = db.execute(
-        "SELECT * FROM chat_messages WHERE batch_id=? ORDER BY rowid", (batch_id,)
+        "SELECT * FROM chat_messages WHERE batch_id=? AND user_id=? ORDER BY rowid",
+        (batch_id, user_id)
     ).fetchall()
     source_ids = list(dict.fromkeys(row["source_id"] for row in messages))
     sources = []
     if source_ids:
         placeholders = ",".join("?" for _ in source_ids)
         sources = db.execute(
-            f"SELECT * FROM chat_sources WHERE id IN ({placeholders})", source_ids
+            f"SELECT * FROM chat_sources WHERE user_id=? AND id IN ({placeholders})",
+            (user_id, *source_ids)
         ).fetchall()
     return messages, sources, {row["id"]: row["source_id"] for row in messages}
 
@@ -69,11 +70,12 @@ def review_chat(
     rows = db.execute(
         "SELECT s.app, s.title, m.sender, m.text, m.posted_at, m.posted_at_source, "
         "m.captured_at, m.possibly_truncated FROM chat_messages m "
-        "JOIN chat_sources s ON s.id=m.source_id AND s.enabled=1 "
-        "JOIN devices d ON d.id=m.device_id AND d.revoked=0 AND d.role='phone' "
-        "JOIN chat_batches b ON b.id=m.batch_id AND b.status!='expired' "
-        "WHERE m.captured_at BETWEEN ? AND ? ORDER BY m.captured_at DESC, m.rowid DESC LIMIT 201",
-        (start, iso(now)),
+        "JOIN chat_sources s ON s.id=m.source_id AND s.user_id=m.user_id AND s.enabled=1 "
+        "JOIN devices d ON d.id=m.device_id AND d.user_id=m.user_id AND d.revoked=0 AND d.role='phone' "
+        "JOIN chat_batches b ON b.id=m.batch_id AND b.user_id=m.user_id AND b.status!='expired' "
+        "WHERE m.user_id=? AND m.captured_at BETWEEN ? AND ? "
+        "ORDER BY m.captured_at DESC, m.rowid DESC LIMIT 201",
+        (device["user_id"], start, iso(now)),
     ).fetchall()
     return {"messages": [dict(r) for r in reversed(rows[:200])], "limited": len(rows) > 200}
 
@@ -89,11 +91,11 @@ def next_chat_batch(
     now = iso()
     db.execute("BEGIN IMMEDIATE")
     try:
-        _reap_expired(db, settings, now)
+        _reap_expired(db, settings, now, device["user_id"])
         row = db.execute(
-            "SELECT * FROM chat_batches WHERE status='queued' AND attempts < ? "
+            "SELECT * FROM chat_batches WHERE user_id=? AND status='queued' AND attempts < ? "
             "ORDER BY created_at, id LIMIT 1",
-            (settings.chat_max_attempts,),
+            (device["user_id"], settings.chat_max_attempts),
         ).fetchone()
         if row is None:
             db.commit()
@@ -104,12 +106,13 @@ def next_chat_batch(
         updated = db.execute(
             "UPDATE chat_batches SET status='processing', lease_owner=?, "
             "lease_expires_at=?, attempts=attempts+1, started_at=COALESCE(started_at, ?), "
-            "error=NULL WHERE id=? AND status='queued' AND attempts < ?",
+            "error=NULL WHERE id=? AND user_id=? AND status='queued' AND attempts < ?",
             (
                 device["id"],
                 lease_expires,
                 now,
                 row["id"],
+                device["user_id"],
                 settings.chat_max_attempts,
             ),
         )
@@ -121,7 +124,7 @@ def next_chat_batch(
         db.rollback()
         raise
 
-    messages, sources, _ = _batch_sources(db, row["id"])
+    messages, sources, _ = _batch_sources(db, row["id"], device["user_id"])
     source_ids = [source["id"] for source in sources]
     source = sources[0] if sources else None
 
@@ -131,9 +134,9 @@ def next_chat_batch(
         placeholders = ",".join("?" for _ in source_ids)
         cutoff = iso(utcnow() - timedelta(hours=24))
         context_rows = db.execute(
-            f"SELECT * FROM chat_messages WHERE source_id IN ({placeholders}) "
+            f"SELECT * FROM chat_messages WHERE user_id=? AND source_id IN ({placeholders}) "
             "AND batch_id<>? AND captured_at>=? ORDER BY captured_at DESC LIMIT 20",
-            (*source_ids, row["id"], cutoff),
+            (device["user_id"], *source_ids, row["id"], cutoff),
         ).fetchall()
         context = [
             {
@@ -145,11 +148,11 @@ def next_chat_batch(
         ]
         todo_rows = db.execute(
             "SELECT t.*, s.title AS source_title, s.app AS source_app FROM todos t "
-            "LEFT JOIN chat_sources s ON s.id=t.source_id "
-            f"WHERE t.source_id IN ({placeholders}) "
+            "LEFT JOIN chat_sources s ON s.id=t.source_id AND s.user_id=t.user_id "
+            f"WHERE t.user_id=? AND t.source_id IN ({placeholders}) "
             "AND t.status IN ('suggested','open') AND t.deleted_at IS NULL "
             "AND t.created_at>=? ORDER BY t.updated_at DESC LIMIT 20",
-            (*source_ids, iso(utcnow() - timedelta(days=7))),
+            (device["user_id"], *source_ids, iso(utcnow() - timedelta(days=7))),
         ).fetchall()
         open_todos = [
             {
@@ -191,8 +194,8 @@ def heartbeat(
     with db:
         changed = db.execute(
             "UPDATE chat_batches SET lease_expires_at=? WHERE id=? AND status='processing' "
-            "AND lease_owner=? AND lease_expires_at > ?",
-            (expires, batch_id, device["id"], now),
+            "AND user_id=? AND lease_owner=? AND lease_expires_at > ?",
+            (expires, batch_id, device["user_id"], device["id"], now),
         )
     if changed.rowcount != 1:
         raise HTTPException(status_code=409, detail="批次租约已失效")
@@ -216,7 +219,8 @@ def submit_result(
 
     # Serialize lease validation and result application with phone task writes.
     db.execute("BEGIN IMMEDIATE")
-    batch = db.execute("SELECT * FROM chat_batches WHERE id=?", (batch_id,)).fetchone()
+    batch = db.execute("SELECT * FROM chat_batches WHERE id=? AND user_id=?",
+                       (batch_id, device["user_id"])).fetchone()
     if batch is None:
         raise HTTPException(status_code=404, detail="批次不存在")
     if batch["status"] == "done":
@@ -229,10 +233,10 @@ def submit_result(
         }
     if batch["status"] != "processing" or batch["lease_owner"] != device["id"]:
         raise HTTPException(status_code=409, detail="批次租约不属于当前设备")
-    if batch["lease_expires_at"] and parse_iso(batch["lease_expires_at"]) <= utcnow():
+    if not batch["lease_expires_at"] or parse_iso(batch["lease_expires_at"]) <= utcnow():
         raise HTTPException(status_code=409, detail="批次租约已过期")
 
-    messages, sources, message_sources = _batch_sources(db, batch_id)
+    messages, sources, message_sources = _batch_sources(db, batch_id, device["user_id"])
     dominant = sources[0]["id"] if sources else None
     allowed_sources = {source["id"] for source in sources}
     now = iso()
@@ -240,6 +244,7 @@ def submit_result(
         created, changed, warnings = apply_chat_actions(
             db,
             settings,
+            user_id=device["user_id"],
             batch_id=batch_id,
             device_id=device["id"],
             dominant_source_id=dominant,
@@ -250,8 +255,8 @@ def submit_result(
         )
         db.execute(
             "UPDATE chat_batches SET status='done', todos_created=?, finished_at=?, "
-            "lease_owner=NULL, lease_expires_at=NULL, error=NULL WHERE id=?",
-            (created, now, batch_id),
+            "lease_owner=NULL, lease_expires_at=NULL, error=NULL WHERE id=? AND user_id=?",
+            (created, now, batch_id, device["user_id"]),
         )
     if changed:
         from .. import notify
@@ -274,27 +279,32 @@ def fail_batch(
     db: sqlite3.Connection = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
-    batch = db.execute("SELECT * FROM chat_batches WHERE id=?", (batch_id,)).fetchone()
+    # Keep lease validation and state transition atomic against another claimant.
+    db.execute("BEGIN IMMEDIATE")
+    batch = db.execute("SELECT * FROM chat_batches WHERE id=? AND user_id=?",
+                       (batch_id, device["user_id"])).fetchone()
     if batch is None:
         raise HTTPException(status_code=404, detail="批次不存在")
     if batch["status"] == "done":
         return {"batch_id": batch_id, "status": "done"}
     if batch["status"] != "processing" or batch["lease_owner"] != device["id"]:
         raise HTTPException(status_code=409, detail="批次租约不属于当前设备")
+    if not batch["lease_expires_at"] or parse_iso(batch["lease_expires_at"]) <= utcnow():
+        raise HTTPException(status_code=409, detail="批次租约已过期")
     failed = batch["attempts"] >= settings.chat_max_attempts
     now = iso()
     with db:
         if failed:
             db.execute(
                 "UPDATE chat_batches SET status='failed', lease_owner=NULL, "
-                "lease_expires_at=NULL, error=?, finished_at=? WHERE id=?",
-                (payload.error[:2000], now, batch_id),
+                "lease_expires_at=NULL, error=?, finished_at=? WHERE id=? AND user_id=?",
+                (payload.error[:2000], now, batch_id, device["user_id"]),
             )
         else:
             db.execute(
                 "UPDATE chat_batches SET status='queued', lease_owner=NULL, "
-                "lease_expires_at=NULL, error=? WHERE id=?",
-                (payload.error[:2000], batch_id),
+                "lease_expires_at=NULL, error=? WHERE id=? AND user_id=?",
+                (payload.error[:2000], batch_id, device["user_id"]),
             )
     return {
         "batch_id": batch_id,
@@ -307,14 +317,11 @@ async def chat_notifications(
     since: int = Query(default=0, ge=0),
     wait: int = Query(default=30, ge=0, le=30),
     device: dict = Depends(require_pc),
+    settings: Settings = Depends(get_settings),
 ):
-    from .. import notify
+    from .. import sync_events
 
-    version = notify.current_version("inbox")
-    if wait and version <= since:
-        await asyncio.to_thread(notify.wait_for_change, since, float(wait), "inbox")
-        version = notify.current_version("inbox")
-    return {"version": version, "changed": version > since}
+    return await sync_events.poll(settings.db_path, device["user_id"], "inbox", since, float(wait))
 
 
 @router.post("/agent/health")
@@ -327,12 +334,13 @@ def agent_health(
     ensure_device_settings(db, device)
     now = iso()
     queue_depth = db.execute(
-        "SELECT COUNT(*) AS n FROM chat_batches WHERE status='queued'"
+        "SELECT COUNT(*) AS n FROM chat_batches WHERE user_id=? AND status='queued'",
+        (device["user_id"],)
     ).fetchone()["n"]
     with db:
         db.execute(
             "INSERT INTO device_health(device_id, last_seen_at, pc_online, ollama_ok, "
-            "model, queue_depth, note) VALUES (?, ?, 1, ?, ?, ?, ?) "
+            "model, queue_depth, note, user_id) VALUES (?, ?, 1, ?, ?, ?, ?, ?) "
             "ON CONFLICT(device_id) DO UPDATE SET last_seen_at=excluded.last_seen_at, "
             "pc_online=1, ollama_ok=excluded.ollama_ok, model=excluded.model, "
             "queue_depth=excluded.queue_depth, note=excluded.note",
@@ -343,6 +351,7 @@ def agent_health(
                 payload.model,
                 queue_depth,
                 payload.note,
+                device["user_id"],
             ),
         )
     return {"ok": True, "server_time": now}

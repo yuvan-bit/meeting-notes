@@ -1,16 +1,24 @@
 package com.meetingnotes.app.ui
 
+import com.meetingnotes.app.ui.theme.AdaptiveShape
+
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -19,8 +27,8 @@ import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.EventAvailable
-import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -37,6 +45,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import com.meetingnotes.app.MeetingApp
 import com.meetingnotes.app.data.TodoItem
 import com.meetingnotes.app.data.TodoUpdateRequest
+import com.meetingnotes.app.personal.TodoDeadline
 import com.meetingnotes.app.sync.TodoSyncScheduler
 import java.time.Instant
 import java.time.LocalDate
@@ -53,6 +64,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TodoEditScreen(
     todoId: String?,
@@ -61,28 +73,50 @@ fun TodoEditScreen(
     val context = LocalContext.current
     val container = (context.applicationContext as MeetingApp).container
     val state by container.todoStore.state.collectAsState()
+    val storageIssue by container.todoStore.storageIssue.collectAsState()
     val key = remember(todoId) { state.items.firstOrNull { it.id == todoId }?.reminderKey ?: todoId }
     val existing = state.items.firstOrNull { it.id == todoId || it.reminderKey == key }
-    if (todoId != null && existing == null) {
+    if (storageIssue != null || (todoId != null && existing == null)) {
         Column(
             modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("待办已不存在", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-            Text("返回列表后可以继续处理其他任务。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (storageIssue != null) "待办暂不可用" else "待办已不存在",
+                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            Text(storageIssue ?: "返回列表后可以继续处理其他任务。", color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedButton(onClick = onDone) { Text("返回列表") }
         }
         return
     }
-    var title by remember(todoId) { mutableStateOf(existing?.title.orEmpty()) }
-    var detail by remember(todoId) { mutableStateOf(existing?.detail.orEmpty()) }
-    var priority by remember(todoId) { mutableStateOf(existing?.priority ?: "normal") }
-    val initialDue = remember(todoId) { parseDue(existing) }
-    var useDate by remember(todoId) { mutableStateOf(initialDue.first != null) }
-    var useTime by remember(todoId) { mutableStateOf(initialDue.second != null) }
-    var date by remember(todoId) { mutableStateOf(initialDue.first) }
-    var time by remember(todoId) { mutableStateOf(initialDue.second) }
+    val initialTitle = rememberSaveable(todoId) { existing?.title.orEmpty() }
+    val initialDetail = rememberSaveable(todoId) { existing?.detail.orEmpty() }
+    val initialPriority = rememberSaveable(todoId) { existing?.priority ?: "normal" }
+    val initialDateIso = rememberSaveable(todoId) { parseDue(existing).first?.toString().orEmpty() }
+    val initialTimeIso = rememberSaveable(todoId) { parseDue(existing).second?.toString().orEmpty() }
+    val initialDue = remember(initialDateIso, initialTimeIso) {
+        initialDateIso.takeIf { it.isNotEmpty() }?.let(LocalDate::parse) to
+            initialTimeIso.takeIf { it.isNotEmpty() }?.let(LocalTime::parse)
+    }
+    val scheduleZoneId = rememberSaveable(todoId) { (existing?.let { TodoDeadline.zone(it) } ?: ZoneId.systemDefault()).id }
+    val scheduleZone = remember(scheduleZoneId) { ZoneId.of(scheduleZoneId) }
+    var title by rememberSaveable(todoId) { mutableStateOf(initialTitle) }
+    var detail by rememberSaveable(todoId) { mutableStateOf(initialDetail) }
+    var priority by rememberSaveable(todoId) { mutableStateOf(initialPriority) }
+    var useDate by rememberSaveable(todoId) { mutableStateOf(initialDue.first != null) }
+    var useTime by rememberSaveable(todoId) { mutableStateOf(initialDue.second != null) }
+    var date by rememberSaveable(todoId, stateSaver = NullableLocalDateSaver) { mutableStateOf(initialDue.first) }
+    var time by rememberSaveable(todoId, stateSaver = NullableLocalTimeSaver) { mutableStateOf(initialDue.second) }
+    var confirmLeave by rememberSaveable(todoId) { mutableStateOf(false) }
+    val hasUnsavedChanges = title != initialTitle || detail != initialDetail || priority != initialPriority ||
+        useDate != (initialDue.first != null) || useTime != (initialDue.second != null) ||
+        (useDate && date != initialDue.first) || (useTime && time != initialDue.second)
     val scheme = MaterialTheme.colorScheme
+
+    fun requestLeave() {
+        if (hasUnsavedChanges) confirmLeave = true else onDone()
+    }
+
+    BackHandler(enabled = hasUnsavedChanges) { confirmLeave = true }
 
     fun chooseDate() {
         val current = date ?: LocalDate.now()
@@ -118,7 +152,7 @@ fun TodoEditScreen(
         val dueDate = if (useDate) date ?: LocalDate.now() else null
         val dueTime = if (useTime) time ?: LocalTime.of(18, 0) else null
         val dueAt = if (dueDate != null && dueTime != null) {
-            dueDate.atTime(dueTime).atZone(ZoneId.systemDefault()).toInstant().toString()
+            dueDate.atTime(dueTime).atZone(scheduleZone).toInstant().toString()
         } else {
             null
         }
@@ -132,44 +166,54 @@ fun TodoEditScreen(
             dueDate != null -> "date"
             else -> "none"
         }
-        val current = existing
-        if (current == null) {
-            container.todoStore.localCreate(
-                title = title.trim(),
-                detail = detail.trim(),
-                dueAt = dueAt,
-                dueDate = dueDate?.toString(),
-                dueText = dueText,
-                duePrecision = precision,
-                priority = priority,
-            )
-        } else {
-            container.todoStore.localUpdate(
-                current.id,
-                TodoUpdateRequest(
+        try {
+            val current = existing
+            if (current == null) {
+                container.todoStore.localCreate(
                     title = title.trim(),
                     detail = detail.trim(),
+                    dueAt = dueAt,
+                    dueDate = dueDate?.toString(),
+                    dueText = dueText,
+                    duePrecision = precision,
                     priority = priority,
-                ),
-            )
-            container.todoStore.localSchedule(
-                current.id,
-                dueAt = dueAt,
-                dueDate = dueDate?.toString(),
-                dueText = dueText,
-                duePrecision = precision,
-            )
+                    dueTimezone = scheduleZone.id.takeIf { dueDate != null && dueAt == null },
+                )
+            } else {
+                container.todoStore.localUpdate(
+                    current.id,
+                    TodoUpdateRequest(
+                        title = title.trim(),
+                        detail = detail.trim(),
+                        priority = priority,
+                    ),
+                )
+                container.todoStore.localSchedule(
+                    current.id,
+                    dueAt = dueAt,
+                    dueDate = dueDate?.toString(),
+                    dueText = dueText,
+                    duePrecision = precision,
+                    dueTimezone = scheduleZone.id.takeIf { dueDate != null && dueAt == null },
+                )
+            }
+            TodoSyncScheduler.enqueue(context)
+            onDone()
+        } catch (failure: java.io.IOException) {
+            if (container.todoStore.storageIssue.value == null) throw failure
         }
-        TodoSyncScheduler.enqueue(context)
-        onDone()
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(scheme.background)) {
+    Column(modifier = Modifier.fillMaxSize().background(scheme.background).imePadding()) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 6.dp, bottom = 6.dp),
+            modifier = Modifier
+                .widthIn(max = 680.dp)
+                .fillMaxWidth()
+                .align(Alignment.CenterHorizontally)
+                .padding(start = 8.dp, end = 20.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onDone) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
+            IconButton(onClick = { requestLeave() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(if (existing == null) "从这里开始" else "更新任务", style = MaterialTheme.typography.labelSmall, color = scheme.primary)
                 Text(if (existing == null) "新建待办" else "编辑待办", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -177,12 +221,18 @@ fun TodoEditScreen(
         }
 
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+            modifier = Modifier
+                .widthIn(max = 680.dp)
+                .fillMaxWidth()
+                .weight(1f)
+                .align(Alignment.CenterHorizontally)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
+                shape = AdaptiveShape(RoundedCornerShape(24.dp)),
                 colors = CardDefaults.cardColors(containerColor = scheme.surface),
             ) {
                 Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
@@ -194,7 +244,7 @@ fun TodoEditScreen(
                         placeholder = { Text("例如：提交课程作业") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = AdaptiveShape(RoundedCornerShape(16.dp)),
                     )
                     OutlinedTextField(
                         value = detail,
@@ -204,20 +254,23 @@ fun TodoEditScreen(
                         minLines = 2,
                         maxLines = 5,
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = AdaptiveShape(RoundedCornerShape(16.dp)),
                     )
                 }
             }
 
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
+                shape = AdaptiveShape(RoundedCornerShape(24.dp)),
                 colors = CardDefaults.cardColors(containerColor = scheme.surface),
             ) {
                 Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     FormSectionHeading("优先级", "用于安排先后顺序")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Flag, contentDescription = null, tint = scheme.tertiary, modifier = Modifier.size(19.dp))
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         listOf("high" to "优先", "normal" to "普通", "low" to "稍后").forEach { (value, label) ->
                             FilterChip(selected = priority == value, onClick = { priority = value }, label = { Text(label) })
                         }
@@ -227,12 +280,17 @@ fun TodoEditScreen(
 
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
+                shape = AdaptiveShape(RoundedCornerShape(24.dp)),
                 colors = CardDefaults.cardColors(containerColor = scheme.surface),
             ) {
                 Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     FormSectionHeading("截止时间", "只记录确定的日期或时刻")
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (useDate) Text("时区：${scheduleZone.id}", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         FilterChip(
                             selected = !useDate,
                             onClick = { useDate = false; useTime = false },
@@ -279,7 +337,7 @@ fun TodoEditScreen(
                             }
                         }
                     } else {
-                        Surface(color = scheme.surfaceVariant, shape = RoundedCornerShape(15.dp)) {
+                        Surface(color = scheme.surfaceVariant, shape = AdaptiveShape(RoundedCornerShape(15.dp))) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(13.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -299,16 +357,46 @@ fun TodoEditScreen(
                 color = scheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 3.dp),
             )
-            Button(
-                onClick = { save() },
-                enabled = title.isNotBlank(),
-                modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 26.dp),
-            ) {
-                Text(if (existing == null) "保存待办" else "保存更改")
-            }
+        }
+        Button(
+            onClick = { save() },
+            enabled = title.isNotBlank(),
+            modifier = Modifier
+                .widthIn(max = 680.dp)
+                .fillMaxWidth()
+                .align(Alignment.CenterHorizontally)
+                .padding(horizontal = 20.dp, vertical = 10.dp)
+                .heightIn(min = 52.dp),
+        ) {
+            Text(if (existing == null) "保存待办" else "保存更改")
         }
     }
+    if (confirmLeave) {
+        AlertDialog(
+            onDismissRequest = { confirmLeave = false },
+            title = { Text("放弃未保存的更改？") },
+            text = { Text("离开后，本次填写的内容和时间安排将不会保存。") },
+            confirmButton = {
+                TextButton(onClick = { confirmLeave = false; onDone() }) {
+                    Text("放弃更改", color = scheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLeave = false }) { Text("继续编辑") }
+            },
+        )
+    }
 }
+
+private val NullableLocalDateSaver = Saver<LocalDate?, String>(
+    save = { it?.toString().orEmpty() },
+    restore = { it.takeIf(String::isNotEmpty)?.let(LocalDate::parse) },
+)
+
+private val NullableLocalTimeSaver = Saver<LocalTime?, String>(
+    save = { it?.toString().orEmpty() },
+    restore = { it.takeIf(String::isNotEmpty)?.let(LocalTime::parse) },
+)
 
 @Composable
 private fun FormSectionHeading(title: String, subtitle: String) {

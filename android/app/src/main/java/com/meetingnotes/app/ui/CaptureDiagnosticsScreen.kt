@@ -4,17 +4,21 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -24,6 +28,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import com.meetingnotes.app.MeetingApp
 import com.meetingnotes.app.capture.CaptureUploadScheduler
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun CaptureDiagnosticsScreen(onBack: () -> Unit) {
@@ -42,12 +51,15 @@ fun CaptureDiagnosticsScreen(onBack: () -> Unit) {
     val sources by container.chatSources.items.collectAsState()
     val scope = rememberCoroutineScope()
     val recent = buffer.items.sortedByDescending { it.capturedAt }.take(50)
+    var confirmClear by remember { mutableStateOf(false) }
+    var clearNotice by remember { mutableStateOf<String?>(null) }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) {
@@ -65,19 +77,19 @@ fun CaptureDiagnosticsScreen(onBack: () -> Unit) {
         }
         item { CaptureHealthCard() }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
                     context.startActivity(
                         Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     )
-                }) { Text("通知使用权") }
+                }, modifier = Modifier.fillMaxWidth()) { Text("通知使用权") }
                 OutlinedButton(onClick = {
                     context.startActivity(
                         Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     )
-                }) { Text("电池优化") }
+                }, modifier = Modifier.fillMaxWidth()) { Text("电池优化") }
                 OutlinedButton(onClick = {
                     context.startActivity(
                         Intent(
@@ -85,7 +97,7 @@ fun CaptureDiagnosticsScreen(onBack: () -> Unit) {
                             Uri.parse("package:${context.packageName}"),
                         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     )
-                }) { Text("应用设置") }
+                }, modifier = Modifier.fillMaxWidth()) { Text("应用设置") }
             }
         }
         item {
@@ -126,23 +138,34 @@ fun CaptureDiagnosticsScreen(onBack: () -> Unit) {
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { CaptureUploadScheduler.enqueue(context) }) {
+                        Button(onClick = { CaptureUploadScheduler.enqueue(context) }) {
                             Text("立即上传")
                         }
-                        TextButton(onClick = { scope.launch(kotlinx.coroutines.Dispatchers.IO) { container.captureBuffer.clear() } }) {
+                        TextButton(onClick = { confirmClear = true }) {
                             Text("清空本地缓冲", color = MaterialTheme.colorScheme.error)
                         }
+                    }
+                    clearNotice?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (it.startsWith("清除失败")) MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
         }
         if (recent.isEmpty()) {
             item {
-                Text(
-                    "当前无待上传消息。已上传的消息不在本机缓冲区保留正文。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Text(
+                        "当前无待上传消息。已上传的消息不在本机缓冲区保留正文。",
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
         items(recent, key = { it.clientMsgId }) { message ->
@@ -196,5 +219,24 @@ fun CaptureDiagnosticsScreen(onBack: () -> Unit) {
                 }
             }
         }
+        }
+    }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("清空本机聊天缓冲？") },
+            text = { Text("尚未上传的消息正文会从这台手机移除，之后无法由本机补传。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClear = false
+                    scope.launch {
+                        val cleared = withContext(Dispatchers.IO) { container.captureBuffer.clear() }
+                        clearNotice = if (cleared) "本机聊天缓冲已清除。" else "清除失败；消息可能仍保留，请重试。"
+                    }
+                }) { Text("清空缓冲", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("保留消息") } },
+        )
     }
 }

@@ -15,7 +15,11 @@ def main() -> None:
         port=settings.port,
         log_level="info",
         access_log=True,
-        proxy_headers=False,
+        # Nginx overwrites forwarded headers at the public edge. Only the
+        # loopback proxy may supply them; direct/Tailscale peers cannot spoof
+        # the client address used by authentication rate limits.
+        proxy_headers=True,
+        forwarded_allow_ips="127.0.0.1",
     )
 
 

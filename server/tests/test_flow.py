@@ -49,7 +49,7 @@ def test_record_upload_and_agent_flow(client: TestClient, settings: Settings) ->
 
     heartbeat = client.post(
         f"/api/v1/agent/jobs/{job_id}/heartbeat",
-        headers=auth(pc["token"]),
+        headers={**auth(pc["token"]), "X-Job-Attempt": str(claimed_body["attempts"])},
     )
     assert heartbeat.status_code == 200
 

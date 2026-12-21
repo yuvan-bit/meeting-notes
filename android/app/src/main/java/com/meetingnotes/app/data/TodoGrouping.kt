@@ -1,5 +1,6 @@
 package com.meetingnotes.app.data
 
+import com.meetingnotes.app.personal.TodoDeadline
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -72,8 +73,11 @@ object TodoGrouping {
         }
         val dueDate = parseDate(todo.dueDate)
         if (dueDate != null) {
-            if (dueDate.isBefore(today)) return TodoGroup.OVERDUE
-            return dateGroup(dueDate, today, endOfWeek)
+            val sourceZone = TodoDeadline.zone(todo, zone) ?: return TodoGroup.UNSCHEDULED
+            val sourceToday = now.withZoneSameInstant(sourceZone).toLocalDate()
+            val sourceEndOfWeek = sourceToday.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
+            if (TodoDeadline.dateEnd(todo, zone)?.let { now.toInstant() >= it } == true) return TodoGroup.OVERDUE
+            return dateGroup(dueDate, sourceToday, sourceEndOfWeek)
         }
         return TodoGroup.UNSCHEDULED
     }
@@ -114,7 +118,7 @@ object TodoGrouping {
         val dueAt = parseInstant(todo.dueAt)
         if (dueAt != null) return dueAt
         val dueDate = parseDate(todo.dueDate) ?: return null
-        return dueDate.atStartOfDay(zone).toInstant()
+        return dueDate.atStartOfDay(TodoDeadline.zone(todo, zone) ?: return null).toInstant()
     }
 
     private fun priorityRank(priority: String): Int = when (priority) {

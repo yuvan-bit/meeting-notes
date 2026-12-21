@@ -39,16 +39,45 @@ def main() -> int:
     target = str(PYTHONW).replace("'", "''")
     icon = str(stable_icon()).replace("'", "''")
     script = f"""
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $desktop = [Environment]::GetFolderPath('Desktop')
-$path = Join-Path $desktop '会议记录.lnk'
 $shell = New-Object -ComObject WScript.Shell
+$expectedExecutable = '{target}'
+$expectedDirectory = '{base}'
+function Test-ProjectShortcut([string]$candidate) {{
+    if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {{ return $false }}
+    try {{
+        $existing = $shell.CreateShortcut($candidate)
+        return (
+            [string]::Equals([IO.Path]::GetFullPath($existing.TargetPath), $expectedExecutable, [StringComparison]::OrdinalIgnoreCase) -and
+            [string]::Equals([IO.Path]::GetFullPath($existing.WorkingDirectory), $expectedDirectory, [StringComparison]::OrdinalIgnoreCase) -and
+            $existing.Arguments.Trim() -eq '-m app.client'
+        )
+    }} catch {{ return $false }}
+}}
+$path = Join-Path $desktop '聆序.lnk'
+$index = 1
+while ((Test-Path -LiteralPath $path) -and -not (Test-ProjectShortcut $path)) {{
+    $path = Join-Path $desktop ('聆序 - 本机工作台 ({{0}}).lnk' -f $index)
+    $index++
+}}
 $link = $shell.CreateShortcut($path)
 $link.TargetPath = '{target}'
 $link.Arguments = '-m app.client'
 $link.WorkingDirectory = '{base}'
 $link.IconLocation = '{icon},0'
-$link.Description = '本地会议与课程纪要工作台'
+$link.Description = '聆序 · 记录，让日常有序。'
 $link.Save()
+if (-not (Test-ProjectShortcut $path)) {{
+    throw 'The new project shortcut could not be verified.'
+}}
+# Only retire the old link after the replacement was saved, and only when all
+# executable, arguments, and working-directory fields identify this checkout.
+$legacyPath = Join-Path $desktop '会议记录.lnk'
+if (Test-ProjectShortcut $legacyPath) {{
+    Remove-Item -LiteralPath $legacyPath -ErrorAction Stop
+}}
 Write-Output $path
 """
     encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")

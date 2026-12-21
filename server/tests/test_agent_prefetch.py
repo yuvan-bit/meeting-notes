@@ -43,11 +43,14 @@ def test_queued_jobs_are_listed_without_leasing(client: TestClient, settings: Se
     assert claimed.json()["attempts"] == 1
 
 
-def test_queued_job_accepts_offline_result_without_claim(
+def test_queued_job_requires_claim_before_offline_result(
     client: TestClient, settings: Settings
 ) -> None:
     phone_token, pc_token, job_id, _ = _queued_job(client, settings)
 
+    rejected = client.post(f"/api/v1/agent/jobs/{job_id}/result", headers=auth(pc_token),
+                           files=[("files", ("minutes.md", b"# offline"))])
+    assert rejected.status_code == 409
     result = submit_result(client, pc_token, job_id)
     assert result["status"] == "done"
     assert result["duplicate"] is False
@@ -56,7 +59,7 @@ def test_queued_job_accepts_offline_result_without_claim(
     assert listing.status_code == 200
     assert listing.json()["total"] == 1
 
-    # 离线结果不应消耗任务尝试次数
+    # 发布离线结果也需要一次正式租约。
     from server.db import connect
 
     conn = connect(settings.db_path)
@@ -65,15 +68,15 @@ def test_queued_job_accepts_offline_result_without_claim(
     finally:
         conn.close()
     assert row["status"] == "done"
-    assert row["attempts"] == 0
+    assert row["attempts"] == 1
 
 
 def test_new_recording_bumps_notification(client: TestClient, settings: Settings) -> None:
-    from server import notify
+    from server.sync_events import current_version
 
     phone = pair(client, settings, "phone")
     pc = pair(client, settings, "pc", "书桌电脑")
-    before = notify.current_version()
+    before = current_version(settings.db_path, "legacy-owner", "notes")
 
     data = b"notification audio"
     recording = create_recording(client, phone["token"], data)
@@ -106,10 +109,12 @@ def test_notification_long_poll_wakes_on_bump(
     import threading
     import time
 
-    from server import notify
+    from server.db import connect
+    from server.sync_events import current_version
+    from server.utils import iso, new_id
 
     pc = pair(client, settings, "pc", "书桌电脑")
-    since = notify.current_version()
+    since = current_version(settings.db_path, "legacy-owner", "notes")
     result: dict = {}
 
     def wait_for_notification() -> None:
@@ -122,7 +127,13 @@ def test_notification_long_poll_wakes_on_bump(
     thread = threading.Thread(target=wait_for_notification)
     thread.start()
     time.sleep(0.3)
-    notify.bump()
+    conn = connect(settings.db_path)
+    try:
+        with conn:
+            conn.execute("INSERT INTO events(id,user_id,type,message,created_at) VALUES (?,?,'test','synthetic',?)",
+                         (new_id("evt"), "legacy-owner", iso()))
+    finally:
+        conn.close()
     thread.join(timeout=5)
     assert not thread.is_alive()
     response = result["response"]

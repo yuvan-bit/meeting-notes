@@ -15,6 +15,8 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.jsonObject
 import okhttp3.Call
 import okhttp3.Callback
@@ -33,20 +35,22 @@ import kotlin.coroutines.resumeWithException
 
 class ApiException(message: String, val statusCode: Int = 0) : IOException(message)
 
-class ApiClient(private val settings: SettingsStore) {
+private fun encodePathSegment(value: String): String =
+    URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+class ApiClient internal constructor(private val settings: SettingsStore, private val client: OkHttpClient) {
+    constructor(settings: SettingsStore) : this(settings, OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
+        .writeTimeout(180, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build())
 
     private val json = Json {
         ignoreUnknownKeys = true
         explicitNulls = false
         encodeDefaults = true
     }
-
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(180, TimeUnit.SECONDS)
-        .writeTimeout(180, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
-        .build()
 
     private val uploadClient = client.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -59,6 +63,18 @@ class ApiClient(private val settings: SettingsStore) {
         .readTimeout(300, TimeUnit.SECONDS)
         .build()
 
+    // Login credentials and one-use codes stay on the explicitly entered host.
+    private val accountClient = client.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .retryOnConnectionFailure(false)
+        .callTimeout(40, TimeUnit.SECONDS)
+        .build()
+
+    private val processingClient = accountClient.newBuilder()
+        .callTimeout(25, TimeUnit.SECONDS)
+        .build()
+
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val binaryMedia = "application/octet-stream".toMediaType()
 
@@ -68,7 +84,7 @@ class ApiClient(private val settings: SettingsStore) {
         deviceName: String,
         deviceKind: String? = null,
     ): PairResponse {
-        val url = SettingsStore.normalizeUrl(serverUrl)
+        val url = NetworkPolicy.requestServerUrl(SettingsStore.normalizeUrl(serverUrl))
         NetworkPolicy.validate(url)?.let { throw ApiException(it) }
         val payload = json.encodeToString(
             PairRequest(
@@ -81,11 +97,94 @@ class ApiClient(private val settings: SettingsStore) {
             .url("$url/api/v1/pair")
             .post(payload.toRequestBody(jsonMedia))
             .build()
-        val body = execute(request, authenticated = false)
+        val body = withResponse(request, authenticated = false, http = accountClient) {
+            it.body?.string().orEmpty()
+        }
         return json.decodeFromString(body)
     }
 
+    suspend fun loginAccount(serverUrl: String, email: String, password: String): AccountSession =
+        json.decodeFromString(accountRequest(serverUrl, "/api/v1/accounts/login", buildJsonObject {
+            put("email", email.trim().lowercase())
+            put("password", password)
+        }.toString()))
+
+    /** The server deliberately returns the same 202 response for valid and invalid invitations. */
+    suspend fun requestRegistrationCode(serverUrl: String, inviteCode: String, email: String) {
+        accountRequest(serverUrl, "/api/v1/accounts/registration-codes", buildJsonObject {
+            put("invite_code", inviteCode.trim())
+            put("email", email.trim().lowercase())
+        }.toString(), expectedStatus = 202)
+    }
+
+    suspend fun registerAccount(
+        serverUrl: String, inviteCode: String, email: String, password: String,
+        verificationCode: String, displayName: String? = null,
+    ): AccountSession = json.decodeFromString(accountRequest(serverUrl, "/api/v1/accounts/register", buildJsonObject {
+        put("invite_code", inviteCode.trim())
+        put("email", email.trim().lowercase())
+        put("password", password)
+        put("verification_code", verificationCode)
+        displayName?.let { put("display_name", it) }
+    }.toString()))
+
+    suspend fun getAccountProfile(): AccountProfile =
+        json.decodeFromString<AccountProfileResponse>(request("/api/v1/accounts/profile")).profile
+            ?.also(settings::cacheAccountProfile) ?: AccountProfile()
+
+    suspend fun updateAccountProfile(profile: AccountProfile): AccountProfile =
+        json.decodeFromString<AccountProfileResponse>(request(
+            "/api/v1/accounts/profile",
+            method = "PUT",
+            body = json.encodeToString(profile),
+        )).profile?.also(settings::cacheAccountProfile) ?: AccountProfile()
+
+    suspend fun accountPhonePairingCode(serverUrl: String, sessionToken: String): String =
+        json.decodeFromString<AccountPairingCode>(accountRequest(
+            serverUrl, "/api/v1/accounts/pairing-codes",
+            """{"role":"phone","ttl_seconds":600}""", sessionToken,
+        )).code
+
+    suspend fun logoutAccount(serverUrl: String, sessionToken: String) {
+        accountRequest(serverUrl, "/api/v1/accounts/logout", "{}", sessionToken)
+    }
+
+    private suspend fun accountRequest(
+        serverUrl: String, path: String, body: String, sessionToken: String? = null,
+        expectedStatus: Int? = null,
+    ): String {
+        val url = NetworkPolicy.requestServerUrl(SettingsStore.normalizeUrl(serverUrl))
+        NetworkPolicy.validate(url)?.let { throw ApiException(it) }
+        val builder = Request.Builder().url(url + path).post(body.toRequestBody(jsonMedia))
+        sessionToken?.let { builder.header("Authorization", "Bearer $it") }
+        return try {
+            withResponse(builder.build(), authenticated = false, http = accountClient) {
+                if (expectedStatus != null && it.code != expectedStatus) {
+                    throw ApiException("服务器返回了意外响应，请稍后再试", it.code)
+                }
+                it.body?.string().orEmpty()
+            }
+        } catch (e: ApiException) {
+            val message = when (e.statusCode) {
+                404 -> "服务器暂未开放账号入口，请联系管理员"
+                422 -> "请核对用户名、密码和邀请信息的格式"
+                429 -> "尝试过于频繁，请稍后再试"
+                503 -> if (path == "/api/v1/accounts/registration-codes" || path == "/api/v1/accounts/register") {
+                    "注册邮件服务尚未就绪，请稍后再试"
+                } else "服务繁忙，请稍后再试"
+                else -> e.message ?: "账号连接失败"
+            }
+            throw ApiException(message, e.statusCode)
+        }
+    }
+
     suspend fun me(): MeResponse = json.decodeFromString(request("/api/v1/me"))
+
+    /** A single sync round keeps its original owner, address and device token. */
+    fun personalSyncTransport(): PersonalSyncTransport = capturePersonalSyncTransport(settings)
+
+    fun semesterPublicationTransport(): SemesterPublicationTransport =
+        CapturedSemesterPublicationTransport(capturePersonalSyncTransport(settings))
 
     suspend fun listNotes(
         query: String = "",
@@ -213,8 +312,7 @@ class ApiClient(private val settings: SettingsStore) {
 
     suspend fun downloadNoteFile(jobId: String, name: String): ByteArray {
         val request = authorizedRequest("/api/v1/notes/$jobId/files/$name", "GET")
-        val response = executeRaw(request)
-        return response.use { it.body?.bytes() ?: ByteArray(0) }
+        return withResponse(request) { it.body?.bytes() ?: ByteArray(0) }
     }
 
     suspend fun createRecording(payload: RecordingCreateRequest): RecordingCreateResponse {
@@ -239,7 +337,7 @@ class ApiClient(private val settings: SettingsStore) {
             .header("X-Chunk-SHA256", sha256)
             .put(data.toRequestBody(binaryMedia))
             .build()
-        executeRaw(request, authenticated = true, http = uploadClient)
+        withResponse(request, authenticated = true, http = uploadClient) { }
     }
 
     fun resetConnections() {
@@ -250,6 +348,34 @@ class ApiClient(private val settings: SettingsStore) {
     suspend fun completeRecording(recordingId: String): CompleteResponse {
         val body = request("/api/v1/recordings/$recordingId/complete", method = "POST")
         return json.decodeFromString(body)
+    }
+
+    suspend fun processingStatus(recordingId: String): ProcessingStatus =
+        json.decodeFromString(processingRequest(recordingId))
+
+    suspend fun backfillRecordingTasks(recordingId: String): RecordingTaskBackfillResult =
+        json.decodeFromString(request(
+            "/api/v1/recordings/${encodePathSegment(recordingId)}/tasks/backfill",
+            method = "POST",
+        ))
+
+    suspend fun cancelProcessing(recordingId: String) {
+        processingRequest(recordingId, "cancel")
+    }
+
+    suspend fun retryProcessing(recordingId: String) {
+        processingRequest(recordingId, "retry")
+    }
+
+    private suspend fun processingRequest(recordingId: String, action: String? = null): String {
+        val suffix = action?.let { "/$it" }.orEmpty()
+        val request = authorizedRequest(
+            "/api/v1/recordings/$recordingId/processing$suffix",
+            if (action == null) "GET" else "POST",
+        )
+        return withResponse(request, authenticated = true, http = processingClient) {
+            it.body?.string().orEmpty()
+        }
     }
 
     suspend fun latestApp(): AppRelease? {
@@ -342,7 +468,8 @@ class ApiClient(private val settings: SettingsStore) {
     }
 
     private fun baseUrl(): String {
-        val url = settings.serverUrl
+        if (!settings.isPaired) throw ApiException("尚未配对", 401)
+        val url = NetworkPolicy.requestServerUrl(settings.serverUrl)
         NetworkPolicy.validate(url)?.let { throw ApiException(it, 400) }
         return url
     }
@@ -377,31 +504,39 @@ class ApiClient(private val settings: SettingsStore) {
     }
 
     private suspend fun execute(request: Request, authenticated: Boolean): String =
-        executeRaw(request, authenticated).use { response ->
+        withResponse(request, authenticated) { response ->
             response.body?.string().orEmpty()
         }
 
-    private suspend fun executeRaw(
+    /** Consume and close before resuming the caller, including callers on the UI thread. */
+    private suspend fun <T> withResponse(
         request: Request,
         authenticated: Boolean = true,
         http: OkHttpClient = client,
-    ): Response = withContext(Dispatchers.IO) {
+        consume: (Response) -> T,
+    ): T = withContext(Dispatchers.IO) {
         val finalRequest = if (authenticated && request.header("Authorization") == null) {
             request.newBuilder().header("Authorization", "Bearer ${settings.token}").build()
         } else {
             request
         }
-        val response = try {
-            http.newCall(finalRequest).await()
+        try {
+            http.newCall(finalRequest).await().use { response ->
+                if (!response.isSuccessful) {
+                    if (authenticated && response.code == 401) {
+                        finalRequest.header("Authorization")?.takeIf { it.startsWith("Bearer ") }
+                            ?.removePrefix("Bearer ")?.let(settings::invalidateAuthentication)
+                    }
+                    val text = runCatching { response.body?.string().orEmpty() }.getOrDefault("")
+                    throw ApiException(parseError(text, response.code), response.code)
+                }
+                consume(response)
+            }
+        } catch (e: ApiException) {
+            throw e
         } catch (e: IOException) {
-            throw ApiException("无法连接服务器：${e.message ?: "网络错误"}")
+            throw ApiException(NetworkPolicy.connectionError(e))
         }
-        if (!response.isSuccessful) {
-            val text = runCatching { response.body?.string().orEmpty() }.getOrDefault("")
-            response.close()
-            throw ApiException(parseError(text, response.code), response.code)
-        }
-        response
     }
 
     private fun parseError(body: String, code: Int): String {
@@ -411,7 +546,8 @@ class ApiClient(private val settings: SettingsStore) {
         return when (detail) {
             is JsonPrimitive -> detail.content
             null -> "服务器返回 $code"
-            else -> detail.toString()
+            // Validation responses can contain the rejected input, including passwords.
+            else -> "请求格式不正确，请核对输入字段"
         }
     }
 

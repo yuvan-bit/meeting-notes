@@ -107,6 +107,15 @@ def test_reimport_is_idempotent_and_refreshes(client: TestClient, settings: Sett
     assert "补充了新的分工安排" in detail.json()["minutes_markdown"]
 
 
+def test_late_local_import_does_not_overwrite_manual_cloud_edit(client, settings):
+    pc=pair(client,settings,"pc")
+    initial=import_note(client,pc["token"]).json()
+    path=f"/api/v1/notes/{initial['job_id']}"
+    assert client.patch(path,headers=auth(pc["token"]),json={"topic":"人工保留","summary":"手工修订"}).status_code==200
+    assert import_note(client,pc["token"],title="迟到旧版本").status_code==409
+    final=client.get(path,headers=auth(pc["token"])).json()
+    assert final["topic"]=="人工保留" and final["summary"]=="手工修订"
+
 def test_phone_token_cannot_import(client: TestClient, settings: Settings) -> None:
     phone = pair(client, settings, "phone")
     response = import_note(client, phone["token"])

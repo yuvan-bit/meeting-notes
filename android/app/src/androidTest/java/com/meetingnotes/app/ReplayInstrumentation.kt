@@ -23,6 +23,9 @@ class ReplayInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); start() }
 
     override fun onStart() {
+        // Custom Instrumentation starts before Application.onCreate completes.
+        // Drain the main thread before accessing the initialized app container.
+        waitForIdleSync()
         val result = runCatching { replay() }
         finish(if (result.isSuccess) Activity.RESULT_OK else Activity.RESULT_CANCELED,
             Bundle().apply { putString("stream", result.exceptionOrNull()?.stackTraceToString() ?: "PASS notification extras, migration, 500 events, replay, offline correction") })
@@ -49,7 +52,13 @@ class ReplayInstrumentation : Instrumentation() {
 
     private fun replay() {
         val app = targetContext.applicationContext as MeetingApp
-        check(app.packageName == "com.meetingnotes.app.replay" && !app.container.settings.isPaired)
+        check(app.packageName == "com.meetingnotes.app.replay")
+        // UTP installs the isolated APK with `-r`, so a previous replay run (or a
+        // manually launched replay APK) may leave pairing preferences behind.
+        // Reset only this sandbox before exercising offline behavior; the main
+        // `com.meetingnotes.app` package is a different application/data scope.
+        app.container.settings.clearPairing()
+        check(!app.container.settings.isPaired)
         val name = "synthetic_queue"
         val now = Instant.now()
         val source = ChatSourceItem(app = "wechat", title = "模拟群")
@@ -81,6 +90,9 @@ class ReplayInstrumentation : Instrumentation() {
         retry.remove(retry.readyForUpload().map { it.clientMsgId })
         val restored = CaptureBuffer(app, name)
         check(restored.pending().isEmpty() && restored.accept(listOf(original)).isEmpty())
+        check(restored.clear())
+        check(restored.accept(listOf(original)).size == 1 && restored.pending().single() == original)
+        check(restored.clear() && restored.pending().isEmpty())
         val store = app.container.todoStore
         store.clear()
         val zone = ZoneId.of("Asia/Shanghai")

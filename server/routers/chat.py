@@ -45,10 +45,10 @@ def list_sources(
     settings: Settings = Depends(get_settings),
 ):
     _ensure_enabled(settings)
-    sql = "SELECT * FROM chat_sources"
-    params: list[object] = []
+    sql = "SELECT * FROM chat_sources WHERE user_id=?"
+    params: list[object] = [device["user_id"]]
     if enabled_only:
-        sql += " WHERE enabled=1"
+        sql += " AND enabled=1"
     sql += " ORDER BY updated_at DESC, id"
     rows = db.execute(sql, params).fetchall()
     return {"items": [serialize_source(row) for row in rows]}
@@ -64,11 +64,12 @@ def create_source(
     _ensure_enabled(settings)
     key = normalized_key(payload.title)
     existing = db.execute(
-        "SELECT id FROM chat_sources WHERE provider=? AND app=? AND normalized_title=?",
-        (payload.provider, payload.app, key),
+        "SELECT id FROM chat_sources WHERE user_id=? AND provider=? AND app=? AND normalized_title=?",
+        (device["user_id"], payload.provider, payload.app, key),
     ).fetchone()
     if existing is None:
-        count = db.execute("SELECT COUNT(*) AS n FROM chat_sources").fetchone()["n"]
+        count = db.execute("SELECT COUNT(*) AS n FROM chat_sources WHERE user_id=?",
+                           (device["user_id"],)).fetchone()["n"]
         if count >= 100:
             raise HTTPException(status_code=400, detail="来源数量已达到上限")
     with db:
@@ -80,6 +81,7 @@ def create_source(
             provider=payload.provider,
             external_id=payload.external_id,
             enabled=payload.enabled,
+            user_id=device["user_id"],
         )
     return serialize_source(row)
 
@@ -93,7 +95,8 @@ def update_source(
     settings: Settings = Depends(get_settings),
 ):
     _ensure_enabled(settings)
-    row = db.execute("SELECT * FROM chat_sources WHERE id=?", (source_id,)).fetchone()
+    row = db.execute("SELECT * FROM chat_sources WHERE id=? AND user_id=?",
+                     (source_id, device["user_id"])).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="来源不存在")
 
@@ -102,9 +105,9 @@ def update_source(
         title = normalize_text(payload.title)
         key = normalized_key(title)
         conflict = db.execute(
-            "SELECT id FROM chat_sources WHERE provider=? AND app=? AND normalized_title=? "
+            "SELECT id FROM chat_sources WHERE user_id=? AND provider=? AND app=? AND normalized_title=? "
             "AND id<>?",
-            (row["provider"], row["app"], key, source_id),
+            (device["user_id"], row["provider"], row["app"], key, source_id),
         ).fetchone()
         if conflict is not None:
             raise HTTPException(status_code=409, detail="同名来源已存在")
@@ -120,8 +123,8 @@ def update_source(
     assignments = ", ".join(f"{name}=?" for name in updates)
     with db:
         db.execute(
-            f"UPDATE chat_sources SET {assignments} WHERE id=?",
-            (*updates.values(), source_id),
+            f"UPDATE chat_sources SET {assignments} WHERE id=? AND user_id=?",
+            (*updates.values(), source_id, device["user_id"]),
         )
     return serialize_source(
         db.execute("SELECT * FROM chat_sources WHERE id=?", (source_id,)).fetchone()
@@ -136,7 +139,8 @@ def delete_source(
     settings: Settings = Depends(get_settings),
 ):
     _ensure_enabled(settings)
-    row = db.execute("SELECT * FROM chat_sources WHERE id=?", (source_id,)).fetchone()
+    row = db.execute("SELECT * FROM chat_sources WHERE id=? AND user_id=?",
+                     (source_id, device["user_id"])).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="来源不存在")
     messages = db.execute(
@@ -148,12 +152,13 @@ def delete_source(
     if messages or todos:
         with db:
             db.execute(
-                "UPDATE chat_sources SET enabled=0, updated_at=? WHERE id=?",
-                (iso(), source_id),
+                "UPDATE chat_sources SET enabled=0, updated_at=? WHERE id=? AND user_id=?",
+                (iso(), source_id, device["user_id"]),
             )
         return {"id": source_id, "deleted": False, "disabled": True}
     with db:
-        db.execute("DELETE FROM chat_sources WHERE id=?", (source_id,))
+        db.execute("DELETE FROM chat_sources WHERE id=? AND user_id=?",
+                   (source_id, device["user_id"]))
     return {"id": source_id, "deleted": True, "disabled": False}
 
 
@@ -174,8 +179,8 @@ def upload_batch(
     # Serialize the lookup and insert, including simultaneous retries after a timeout.
     db.execute("BEGIN IMMEDIATE")
     existing = db.execute(
-        "SELECT * FROM chat_batches WHERE device_id=? AND client_batch_id=?",
-        (device["id"], payload.client_batch_id),
+        "SELECT * FROM chat_batches WHERE device_id=? AND user_id=? AND client_batch_id=?",
+        (device["id"], device["user_id"], payload.client_batch_id),
     ).fetchone()
     if existing is not None:
         return {
@@ -209,7 +214,7 @@ def upload_batch(
     with db:
         db.execute(
             "INSERT INTO chat_batches(id, device_id, client_batch_id, provider, status, "
-            "captured_from, captured_to, created_at) VALUES (?, ?, ?, ?, 'queued', ?, ?, ?)",
+            "captured_from, captured_to, created_at, user_id) VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?)",
             (
                 batch_id,
                 device["id"],
@@ -218,6 +223,7 @@ def upload_batch(
                 captured_from,
                 captured_to,
                 now,
+                device["user_id"],
             ),
         )
         for item in payload.messages:
@@ -227,6 +233,7 @@ def upload_batch(
                 title=item.source.title,
                 aliases=item.source.aliases,
                 provider=payload.provider,
+                user_id=device["user_id"],
             )
             captured_at = canonical_time(item.captured_at)
             posted_at = optional_time(item.posted_at)
@@ -258,9 +265,10 @@ def upload_batch(
                 # An offline phone may have synced its local task before the chat batch.
                 pending = db.execute(
                     "SELECT t.id, t.title FROM todo_message_refs r JOIN todos t ON t.id=r.todo_id "
-                    "WHERE r.device_id=? AND r.client_msg_id=? AND t.source_id IS NULL "
+                    "WHERE r.device_id=? AND r.client_msg_id=? AND t.user_id=? AND r.user_id=? "
+                    "AND t.source_id IS NULL "
                     "AND t.deleted_at IS NULL",
-                    (device["id"], item.client_msg_id),
+                    (device["id"], item.client_msg_id, device["user_id"], device["user_id"]),
                 ).fetchall()
                 for task in pending:
                     db.execute(
@@ -275,8 +283,8 @@ def upload_batch(
                 "INSERT INTO chat_messages(id, batch_id, source_id, device_id, app, "
                 "conversation_title, sender, text, posted_at, posted_at_source, "
                 "captured_at, client_msg_id, content_hash, capture_method, fidelity, "
-                "possibly_truncated, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "possibly_truncated, created_at, user_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     new_id("msg"),
                     batch_id,
@@ -295,6 +303,7 @@ def upload_batch(
                     item.fidelity,
                     int(bool(item.possibly_truncated or truncated)),
                     now,
+                    device["user_id"],
                 ),
             )
 
@@ -333,8 +342,8 @@ def batch_status(
 ):
     _ensure_enabled(settings)
     row = db.execute(
-        "SELECT * FROM chat_batches WHERE id=? AND device_id=?",
-        (batch_id, device["id"]),
+        "SELECT * FROM chat_batches WHERE id=? AND device_id=? AND user_id=?",
+        (batch_id, device["id"], device["user_id"]),
     ).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="批次不存在")
@@ -362,14 +371,15 @@ def purge_chat_data(
     batch_ids = [
         row["id"]
         for row in db.execute(
-            "SELECT id FROM chat_batches WHERE device_id=?", (device["id"],)
+            "SELECT id FROM chat_batches WHERE device_id=? AND user_id=?",
+            (device["id"], device["user_id"])
         ).fetchall()
     ]
     source_ids = {
         row["source_id"]
         for row in db.execute(
-            "SELECT DISTINCT source_id FROM chat_messages WHERE device_id=?",
-            (device["id"],),
+            "SELECT DISTINCT source_id FROM chat_messages WHERE device_id=? AND user_id=?",
+            (device["id"], device["user_id"]),
         ).fetchall()
     }
     messages_deleted = 0
@@ -377,16 +387,18 @@ def purge_chat_data(
     sources_deleted = 0
     with db:
         messages_deleted = db.execute(
-            "DELETE FROM chat_messages WHERE device_id=?", (device["id"],)
+            "DELETE FROM chat_messages WHERE device_id=? AND user_id=?",
+            (device["id"], device["user_id"])
         ).rowcount
         if batch_ids:
             placeholders = ",".join("?" for _ in batch_ids)
             db.execute(
-                f"UPDATE todos SET batch_id=NULL WHERE batch_id IN ({placeholders})",
-                batch_ids,
+                f"UPDATE todos SET batch_id=NULL WHERE user_id=? AND batch_id IN ({placeholders})",
+                (device["user_id"], *batch_ids),
             )
             batches_deleted = db.execute(
-                f"DELETE FROM chat_batches WHERE id IN ({placeholders})", batch_ids
+                f"DELETE FROM chat_batches WHERE user_id=? AND id IN ({placeholders})",
+                (device["user_id"], *batch_ids)
             ).rowcount
         for source_id in source_ids:
             remaining = db.execute(
@@ -397,7 +409,8 @@ def purge_chat_data(
             ).fetchone()["n"]
             if remaining == 0 and used == 0:
                 sources_deleted += db.execute(
-                    "DELETE FROM chat_sources WHERE id=?", (source_id,)
+                    "DELETE FROM chat_sources WHERE id=? AND user_id=?",
+                    (source_id, device["user_id"])
                 ).rowcount
     return {
         "messages_deleted": messages_deleted,

@@ -254,7 +254,11 @@ class CloudAgent:
         if not any(path.name == "minutes.md" for path in paths):
             raise AgentError("待上传结果缺少 minutes.md")
         try:
-            response = self.client.upload_result(job_id, paths)
+            lease = self.client.claim_job(job_id)
+            if lease.get("status") == "done":
+                response = lease
+            else:
+                response = self.client.upload_result(job_id, paths, attempt=int(lease["attempts"]))
         except CloudError as exc:
             if exc.status_code in {404, 410}:
                 _move_to_orphan(folder, f"服务器拒绝：{exc}")

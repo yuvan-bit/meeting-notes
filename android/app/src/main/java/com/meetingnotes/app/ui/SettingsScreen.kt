@@ -1,29 +1,40 @@
 package com.meetingnotes.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -40,13 +51,29 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.meetingnotes.app.BuildConfig
 import com.meetingnotes.app.MeetingApp
+import com.meetingnotes.app.R
 import com.meetingnotes.app.data.MeResponse
+import com.meetingnotes.app.data.ApiException
+import com.meetingnotes.app.data.UiStyle
+import com.meetingnotes.app.ui.cutaway.CutawayCaption
+import com.meetingnotes.app.ui.cutaway.CutawayIris
+import com.meetingnotes.app.ui.cutaway.CutawayPalette
+import com.meetingnotes.app.ui.cutaway.CutawaySpectrum
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
@@ -55,10 +82,18 @@ fun SettingsScreen(
     onOpenCapture: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
     onOpenSemester: () -> Unit = {},
+    onOpenDesign: () -> Unit = {},
+    onBack: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as MeetingApp).container
     val updateState by container.updates.state.collectAsState()
+    val uiStyle by container.settings.uiStyleState.collectAsState()
+    val cutawayMode = uiStyle == UiStyle.CUTAWAY
+    val compactControls = LocalConfiguration.current.screenWidthDp <= 360 || LocalDensity.current.fontScale >= 1.5f
+    val settingsCardBorder = if (cutawayMode) {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .72f))
+    } else null
     val scope = rememberCoroutineScope()
 
     var installNotice by remember { mutableStateOf<String?>(null) }
@@ -67,42 +102,122 @@ fun SettingsScreen(
     var checkError by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
     var confirmUnpair by remember { mutableStateOf(false) }
+    var showServerClock by remember { mutableStateOf(false) }
 
     LaunchedEffect(reloadKey) {
         checking = true
         checkError = null
         try {
             me = container.api.me()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             me = null
-            checkError = e.message ?: "无法连接服务器"
+            checkError = when {
+                !container.settings.isPaired -> "登录状态已失效，请重新登录"
+                e is ApiException -> e.message ?: "暂时无法连接，已缓存资料仍可离线使用"
+                else -> "暂时无法连接，已缓存资料仍可离线使用"
+            }
         } finally {
             checking = false
         }
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 17.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            modifier = Modifier.widthIn(max = 760.dp).fillMaxSize(),
+            contentPadding = PaddingValues(start = if (cutawayMode) 16.dp else 18.dp, end = if (cutawayMode) 16.dp else 18.dp, top = if (cutawayMode) 10.dp else 17.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(if (cutawayMode) 10.dp else 12.dp),
+        ) {
         item {
-            Column {
-                Text(
-                    "工作台 · PREFERENCES",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.secondary,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    "设置",
-                    style = MaterialTheme.typography.headlineLarge,
-                )
-                Text(
-                    "课表、连接、设备与数据说明",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            if (cutawayMode) {
+                CutawaySettingsMasthead(onBack)
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+                    BrandMark(Modifier.size(58.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "${stringResource(R.string.app_name)} · ${stringResource(R.string.brand_english_name)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text("设置", style = MaterialTheme.typography.headlineLarge)
+                        Text(
+                            "课表、任务识别身份、连接与设备",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                shape = if (cutawayMode) RectangleShape else MaterialTheme.shapes.medium,
+                border = settingsCardBorder,
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            if (cutawayMode) {
+                                CutawayCaption("01  /  视觉系统", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("界面样式", style = MaterialTheme.typography.titleLarge)
+                            } else {
+                                Text("界面样式", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "随时切换，不影响资料。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        if (cutawayMode) {
+                            OutlinedButton(
+                                onClick = onOpenDesign,
+                                modifier = Modifier.size(48.dp),
+                                shape = RectangleShape,
+                                contentPadding = PaddingValues(0.dp),
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "展开设计预览")
+                            }
+                        } else {
+                            OutlinedButton(onClick = onOpenDesign) { Text("预览") }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().selectableGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        UiStyleChoice(
+                            label = "现有",
+                            cutaway = false,
+                            selected = uiStyle == UiStyle.EXISTING,
+                            onClick = { container.settings.setUiStyle(UiStyle.EXISTING) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        UiStyleChoice(
+                            label = "剖象",
+                            cutaway = true,
+                            selected = uiStyle == UiStyle.CUTAWAY,
+                            onClick = { container.settings.setUiStyle(UiStyle.CUTAWAY) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
             }
         }
 
@@ -110,14 +225,17 @@ fun SettingsScreen(
             FilledTonalButton(
                 onClick = onOpenSemester,
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = if (cutawayMode) RectangleShape else ButtonDefaults.shape,
                 contentPadding = PaddingValues(horizontal = 17.dp, vertical = 16.dp),
             ) {
                 Icon(Icons.Filled.CalendarMonth, contentDescription = null)
                 Spacer(Modifier.size(12.dp))
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
                     Text("学期课表", style = MaterialTheme.typography.titleMedium)
-                    Text("导入课程并查看每周安排", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        if (cutawayMode) "周视图" else "导入课程并查看每周安排",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
                 Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
             }
@@ -126,7 +244,9 @@ fun SettingsScreen(
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = if (cutawayMode) 0.dp else 1.dp),
+                shape = if (cutawayMode) RectangleShape else MaterialTheme.shapes.medium,
+                border = settingsCardBorder,
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -180,15 +300,36 @@ fun SettingsScreen(
                         }
                     }
                     HorizontalDivider()
-                    InfoRow("地址", container.settings.serverUrl)
-                    InfoRow("设备", container.settings.deviceName.ifBlank { me?.name ?: "未命名" })
-                    InfoRow("设备 ID", container.settings.deviceId)
-                    InfoRow("角色", roleLabel(me?.role ?: "phone"))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { reloadKey += 1 },
-                            enabled = !checking,
-                        ) { Text("测试连接") }
+                    InfoRow("服务", "聆序同步服务", cutawayMode)
+                    InfoRow("设备", container.settings.deviceName.ifBlank { me?.name ?: "未命名" }, cutawayMode)
+                    InfoRow("设备 ID", container.settings.deviceId, cutawayMode)
+                    InfoRow("角色", roleLabel(me?.role ?: "phone"), cutawayMode)
+                    if (compactControls) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { reloadKey += 1 },
+                                enabled = !checking,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = if (cutawayMode) RectangleShape else ButtonDefaults.shape,
+                            ) { Text("测试连接") }
+                            OutlinedButton(
+                                onClick = { showServerClock = true },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = if (cutawayMode) RectangleShape else ButtonDefaults.shape,
+                            ) { Text("时间测量") }
+                        }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { reloadKey += 1 },
+                                enabled = !checking,
+                                shape = if (cutawayMode) RectangleShape else ButtonDefaults.shape,
+                            ) { Text("测试连接") }
+                            OutlinedButton(
+                                onClick = { showServerClock = true },
+                                shape = if (cutawayMode) RectangleShape else ButtonDefaults.shape,
+                            ) { Text("时间测量") }
+                        }
                     }
                 }
             }
@@ -197,7 +338,9 @@ fun SettingsScreen(
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = if (cutawayMode) 0.dp else 1.dp),
+                shape = if (cutawayMode) RectangleShape else MaterialTheme.shapes.medium,
+                border = settingsCardBorder,
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -207,6 +350,7 @@ fun SettingsScreen(
                     InfoRow(
                         "当前版本",
                         "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                        cutawayMode,
                     )
                     val release = updateState.release
                     when {
@@ -228,9 +372,10 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Button(onClick = {
-                                installNotice = container.updates.install()
-                            }) {
+                            Button(
+                                onClick = { installNotice = container.updates.install() },
+                                shape = if (cutawayMode) RectangleShape else ButtonDefaults.shape,
+                            ) {
                                 Text("安装更新")
                             }
                         }
@@ -253,6 +398,7 @@ fun SettingsScreen(
                                     installNotice = null
                                     scope.launch { container.updates.download() }
                                 },
+                                shape = if (cutawayMode) RectangleShape else ButtonDefaults.shape,
                             ) {
                                 Text("下载更新")
                             }
@@ -291,6 +437,7 @@ fun SettingsScreen(
                                 installNotice = null
                                 scope.launch { container.updates.check() }
                             },
+                            shape = if (cutawayMode) RectangleShape else ButtonDefaults.shape,
                         ) {
                             Text("检查更新")
                         }
@@ -302,7 +449,9 @@ fun SettingsScreen(
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = if (cutawayMode) 0.dp else 1.dp),
+                shape = if (cutawayMode) RectangleShape else MaterialTheme.shapes.medium,
+                border = settingsCardBorder,
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -314,9 +463,30 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onOpenCapture) { Text("采集设置") }
-                        OutlinedButton(onClick = onOpenDiagnostics) { Text("采集诊断") }
+                    if (compactControls) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = onOpenCapture,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = if (cutawayMode) RectangleShape else ButtonDefaults.shape,
+                            ) { Text("采集设置") }
+                            OutlinedButton(
+                                onClick = onOpenDiagnostics,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = if (cutawayMode) RectangleShape else ButtonDefaults.shape,
+                            ) { Text("采集诊断") }
+                        }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = onOpenCapture,
+                                shape = if (cutawayMode) RectangleShape else ButtonDefaults.shape,
+                            ) { Text("采集设置") }
+                            OutlinedButton(
+                                onClick = onOpenDiagnostics,
+                                shape = if (cutawayMode) RectangleShape else ButtonDefaults.shape,
+                            ) { Text("采集诊断") }
+                        }
                     }
                 }
             }
@@ -325,7 +495,9 @@ fun SettingsScreen(
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = if (cutawayMode) 0.dp else 1.dp),
+                shape = if (cutawayMode) RectangleShape else MaterialTheme.shapes.medium,
+                border = settingsCardBorder,
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -333,17 +505,17 @@ fun SettingsScreen(
                 ) {
                     Text("工作方式", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "手机只负责录音和上传。家中电脑在长时间空闲时自动从服务器领取任务，用本地 FunASR 转写、Ollama 生成纪要，再把结果回传。",
+                        "录音上传后可查看处理进度。自动转写和总结取决于服务器是否启用处理服务；网页生成的总结需核对后导入。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        "服务器只保留最近 5GB 或 30 天内的音频；纪要、逐字稿和元数据永久保留。",
+                        "服务器按当前容量和保留设置保存资料，音频可能到期或因容量限制清理。重要资料请及时另存。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        "手机与电脑需要连接同一个 Tailscale 网络，手机填写的地址形如 https://主机名.tailXXXX.ts.net。",
+                        "首次登录需要联网；登录后可离线录音、查看缓存笔记与管理本地待办。联网后应用会继续补同步。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -354,20 +526,25 @@ fun SettingsScreen(
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = if (cutawayMode) 0.dp else 1.dp),
+                shape = if (cutawayMode) RectangleShape else MaterialTheme.shapes.medium,
+                border = settingsCardBorder,
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("重新配对", style = MaterialTheme.typography.titleMedium)
+                    Text("账号连接", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "在服务器执行 python -m server.cli pair-code --role phone 获取一次性配对码，解除配对后重新输入即可。",
+                        "断开后需要使用原账号重新登录。本机录音、缓存和待同步数据会保留，其他账号无法接管。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    OutlinedButton(onClick = { confirmUnpair = true }) {
-                        Text("解除配对", color = MaterialTheme.colorScheme.error)
+                    OutlinedButton(
+                        onClick = { confirmUnpair = true },
+                        shape = if (cutawayMode) RectangleShape else ButtonDefaults.shape,
+                    ) {
+                        Text("断开账号连接", color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
@@ -375,33 +552,34 @@ fun SettingsScreen(
 
         item {
             Text(
-                "会议记录 · Android ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                "${stringResource(R.string.app_name)} · Android ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
+        }
+    }
+
+    if (showServerClock) {
+        ServerClockDialog(container.settings, onDismiss = { showServerClock = false })
     }
 
     if (confirmUnpair) {
         AlertDialog(
             onDismissRequest = { confirmUnpair = false },
-            title = { Text("解除配对？") },
+            shape = if (cutawayMode) RectangleShape else MaterialTheme.shapes.extraLarge,
+            title = { Text("断开账号连接？") },
             text = {
-                Text("解除后本机无法上传或浏览笔记。未上传的录音仍保存在手机上，重新配对后可继续上传。")
+                Text("断开后需要使用原账号重新登录才能继续使用。本机录音、笔记缓存和待同步待办仍保留，重新登录后继续同步。")
             },
             confirmButton = {
                 TextButton(onClick = {
                     confirmUnpair = false
                     container.settings.clearPairing()
-                    context.getSharedPreferences("personal_rules", android.content.Context.MODE_PRIVATE).edit().clear().apply()
-                    container.noteCache.clear()
-                    container.captureBuffer.clear()
-                    container.chatSources.clear()
-                    container.todoStore.clear()
                     onUnpaired()
                 }) {
-                    Text("解除", color = MaterialTheme.colorScheme.error)
+                    Text("断开连接", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
@@ -412,24 +590,98 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun InfoRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+private fun UiStyleChoice(
+    label: String,
+    cutaway: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val ink = MaterialTheme.colorScheme.onBackground
+    Column(
+        modifier.fillMaxWidth()
+            .border(if (selected) 1.5.dp else 1.dp, ink.copy(alpha = if (selected) .9f else .55f), RectangleShape)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            value.ifBlank { "—" },
-            style = MaterialTheme.typography.bodySmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 16.dp),
-        )
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Canvas(Modifier.size(width = 76.dp, height = 42.dp)) {
+                if (cutaway) {
+                    val center = Offset(size.width * .42f, size.height * .5f)
+                    listOf(.43f, .31f, .19f, .08f).forEachIndexed { index, radius ->
+                        drawCircle(ink.copy(alpha = if (index == 0) .8f else .5f), size.minDimension * radius, center,
+                            style = Stroke(if (index == 0) 1.5.dp.toPx() else 1.dp.toPx()))
+                    }
+                    CutawayPalette.Spectrum.take(4).forEachIndexed { index, color ->
+                        drawRect(color, Offset(size.width * (.69f + index * .075f), size.height * .69f),
+                            Size(size.width * .07f, size.height * .31f))
+                    }
+                } else {
+                    drawRoundRect(ink.copy(alpha = .24f), Offset(size.width * .10f, size.height * .12f),
+                        Size(size.width * .68f, size.height * .60f), androidx.compose.ui.geometry.CornerRadius(5.dp.toPx()))
+                    drawRoundRect(ink.copy(alpha = .74f), Offset(size.width * .23f, size.height * .31f),
+                        Size(size.width * .68f, size.height * .60f), androidx.compose.ui.geometry.CornerRadius(5.dp.toPx()))
+                }
+            }
+            Text(
+                label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            )
+        }
+        if (selected) CutawaySpectrum(Modifier.fillMaxWidth().height(3.dp))
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String, cutawayMode: Boolean = false) {
+    if (cutawayMode) {
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value.ifBlank { "—" }, style = MaterialTheme.typography.bodyMedium)
+        }
+    } else {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                value.ifBlank { "—" },
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 16.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CutawaySettingsMasthead(onBack: (() -> Unit)?) {
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (onBack != null) {
+            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            CutawayCaption("界面 / 05", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("设置", style = MaterialTheme.typography.headlineLarge)
+            CutawayCaption("样式 / 连接", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        CutawayIris(Modifier.size(66.dp), active = true, dark = dark, progress = .58f)
     }
 }
 

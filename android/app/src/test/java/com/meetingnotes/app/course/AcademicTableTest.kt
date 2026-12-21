@@ -26,12 +26,15 @@ class AcademicTableTest {
     @Test fun tsvSectionsAndSeparateParityColumn() {
         val text = "课程名\t星期\t周次\t单双周\t上课节次\t上课地点\n" +
             "音乐\t星期天\t每周\t双周\t第１～２节\tA区"
-        assertTrue(rejects(text).message!!.contains("作息"))
-        rejects(text, "08:00-08:45")
+        assertTrue(parse(text).rows.all { !it.hasClockTime && it.periodStart == 1 && it.periodEnd == 2 })
+        val partial = parse(text, "08:00-08:45")
+        assertTrue(partial.rows.none { it.resolvedFor(partial.periods).hasClockTime })
         rejects(text, "08:00-08:45\n08:40-09:30")
         val result = parse(text, "08:00-08:45\n08:55-09:40")
         assertEquals((2..18 step 2).toList(), result.rows.map { it.week })
-        assertEquals(Lesson("音乐", "2026-09-20", "08:00", "09:40", "A区", "", 2), result.rows.first())
+        assertEquals(Lesson("音乐", "2026-09-20", "", "", "A区", "", 2, 1, 2), result.rows.first())
+        assertEquals("08:00", result.rows.first().resolvedFor(result.periods).start)
+        assertEquals("09:40", result.rows.first().resolvedFor(result.periods).end)
     }
 
     @Test fun fullWidthCommasAndMultipleRanges() {

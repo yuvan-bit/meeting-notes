@@ -18,10 +18,15 @@ internal class AcademicTextRecognizer(model: ByteArray, dictionary: String) : Cl
     private val input = session.inputNames.single()
     private val alphabet = listOf("") + dictionary.lines() + " "
 
-    fun read(image: CourseImage, left: Int, top: Int, right: Int, bottom: Int): String {
+    data class Recognition(val text: String, val confidence: Double)
+
+    fun read(image: CourseImage, left: Int, top: Int, right: Int, bottom: Int): String =
+        readWithConfidence(image, left, top, right, bottom).text
+
+    fun readWithConfidence(image: CourseImage, left: Int, top: Int, right: Int, bottom: Int): Recognition {
         val h = bottom - top
         val w = right - left
-        if (w <= 0 || h <= 0) return ""
+        if (w <= 0 || h <= 0) return Recognition("", 0.0)
         val width = (48.0 * w / h).roundToInt().coerceIn(1, 1280)
         val stride = maxOf(160, width)
         val size = stride * 48
@@ -51,7 +56,9 @@ internal class AcademicTextRecognizer(model: ByteArray, dictionary: String) : Cl
                 val count = out.info.shape.last().toInt()
                 check(alphabet.size == count) { "alphabet=${alphabet.size}, output=$count" }
                 var previous = 0
-                return buildString {
+                var sum = 0.0
+                var letters = 0
+                val text = buildString {
                     while (scores.hasRemaining()) {
                         var best = 0
                         var confidence = scores.get()
@@ -59,10 +66,15 @@ internal class AcademicTextRecognizer(model: ByteArray, dictionary: String) : Cl
                             val score = scores.get()
                             if (score > confidence) { best = index; confidence = score }
                         }
-                        if (best != previous && best != 0) append(alphabet[best])
+                        if (best != previous && best != 0) {
+                            append(alphabet[best])
+                            sum += confidence.toDouble().coerceIn(0.0, 1.0)
+                            letters++
+                        }
                         previous = best
                     }
                 }
+                return Recognition(text, if (letters == 0) 0.0 else sum / letters)
             }
         }
     }

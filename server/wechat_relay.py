@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .chat_common import apply_todo_create, normalize_text, normalized_key, text_hash
 from .config import Settings, _bool_env, _int_env
+from .db import LEGACY_USER_ID
 from .schemas import ChatActionCreate
 from .utils import parse_iso
 
@@ -39,7 +40,8 @@ def _source(db: sqlite3.Connection, title: str, stamp: int) -> str | None:
     key = normalized_key(title)
     matches = []
     for source in db.execute(
-        "SELECT * FROM chat_sources WHERE app='wechat' AND provider='android_notifications'"
+        "SELECT * FROM chat_sources WHERE app='wechat' AND provider='android_notifications' AND user_id=?",
+        (LEGACY_USER_ID,),
     ):
         aliases = json.loads(source['aliases_json'])
         if key == source['normalized_title'] or any(key == normalized_key(a) for a in aliases):

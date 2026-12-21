@@ -178,9 +178,13 @@ class CloudClient:
         items = data.get("items") if isinstance(data, dict) else None
         return items if isinstance(items, list) else []
 
-    def heartbeat(self, job_id: str) -> dict:
+    def claim_job(self, job_id: str) -> dict:
+        return self._post_json(f"/api/v1/agent/jobs/{job_id}/claim", timeout=20.0)
+
+    def heartbeat(self, job_id: str, attempt: int) -> dict:
         try:
-            response = self._client.post(f"/api/v1/agent/jobs/{job_id}/heartbeat")
+            response = self._client.post(f"/api/v1/agent/jobs/{job_id}/heartbeat",
+                                         headers={"X-Job-Attempt": str(attempt)})
         except httpx.HTTPError as exc:
             raise CloudError(f"心跳失败：{exc}") from exc
         _raise_for(response)
@@ -259,7 +263,7 @@ class CloudClient:
             raise CloudError("下载音频失败：文件为空")
         return total, digest.hexdigest()
 
-    def upload_result(self, job_id: str, paths: list[Path]) -> dict:
+    def upload_result(self, job_id: str, paths: list[Path], attempt: int) -> dict:
         files = []
         with ExitStack() as stack:
             for path in paths:
@@ -270,6 +274,7 @@ class CloudClient:
                 response = self._client.post(
                     f"/api/v1/agent/jobs/{job_id}/result",
                     files=files,
+                    headers={"X-Job-Attempt": str(attempt)},
                     timeout=httpx.Timeout(
                         connect=15.0, read=300.0, write=300.0, pool=15.0
                     ),
@@ -279,11 +284,12 @@ class CloudClient:
         _raise_for(response)
         return response.json()
 
-    def fail(self, job_id: str, error: str) -> dict:
+    def fail(self, job_id: str, error: str, attempt: int) -> dict:
         try:
             response = self._client.post(
                 f"/api/v1/agent/jobs/{job_id}/fail",
                 json={"error": (error or "未知错误")[:2000]},
+                headers={"X-Job-Attempt": str(attempt)},
             )
         except httpx.HTTPError as exc:
             raise CloudError(f"回传失败状态失败：{exc}") from exc

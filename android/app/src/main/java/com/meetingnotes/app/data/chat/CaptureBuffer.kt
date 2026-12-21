@@ -185,15 +185,14 @@ class CaptureBuffer(context: Context, name: String = "chat_capture") {
         }
     }
 
-    fun clear() {
-        runCatching {
+    fun clear(): Boolean = runCatching {
             change(clear = true) { sql, before ->
                 sql.delete("events", null, null)
                 sql.delete("windows", null, null)
                 before
             }
-        }
-    }
+            true
+        }.getOrDefault(false)
 
     fun pending(): List<CapturedMessage> = change { _, before -> before }.items
 

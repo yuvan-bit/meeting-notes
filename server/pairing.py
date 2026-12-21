@@ -4,6 +4,7 @@ import sqlite3
 from datetime import timedelta
 
 from .config import Settings
+from .db import LEGACY_USER_ID, validate_user_id
 from .security import (
     hash_pairing_code,
     hash_token,
@@ -18,20 +19,32 @@ def issue_pairing_code(
     settings: Settings,
     role: str,
     ttl_seconds: int | None = None,
+    *,
+    user_id: str = LEGACY_USER_ID,
 ) -> tuple[str, str]:
+    if role not in {"phone", "pc"}:
+        raise ValueError("设备角色无效")
+    validate_user_id(user_id)
+    owner = conn.execute(
+        "SELECT id FROM users WHERE id=? AND disabled=0 AND password_hash IS NOT NULL "
+        "AND (email IS NOT NULL OR username IS NOT NULL)", (user_id,)
+    ).fetchone()
+    if owner is None:
+        raise ValueError("必须先完成邮箱账号注册才能生成配对码")
     code = new_pairing_code()
     now = utcnow()
     expires_at = iso(now + timedelta(seconds=ttl_seconds or settings.pairing_ttl_seconds))
     with conn:
         conn.execute(
-            "INSERT INTO pairing_codes(id, code_hash, role, expires_at, created_at) "
-            "VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO pairing_codes(id, code_hash, role, expires_at, created_at, user_id) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
             (
                 new_id("pair"),
                 hash_pairing_code(code, settings.pairing_pepper),
                 role,
                 expires_at,
                 iso(now),
+                user_id,
             ),
         )
     return code, expires_at
@@ -49,6 +62,8 @@ def consume_pairing_code(
         row = conn.execute(
             "SELECT * FROM pairing_codes "
             "WHERE code_hash=? AND role=? AND used_at IS NULL "
+            "AND user_id IN (SELECT id FROM users WHERE disabled=0 AND password_hash IS NOT NULL "
+            "AND (email IS NOT NULL OR username IS NOT NULL)) "
             "ORDER BY created_at DESC LIMIT 1",
             (code_hash, role),
         ).fetchone()
@@ -73,15 +88,20 @@ def create_device(
     conn: sqlite3.Connection,
     name: str,
     role: str,
+    *,
+    user_id: str = LEGACY_USER_ID,
 ) -> tuple[str, str]:
+    validate_user_id(user_id)
     device_id = new_id("dev")
     token = new_token()
     with conn:
         conn.execute(
-            "INSERT INTO devices(id, name, role, token_hash, created_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (device_id, name, role, hash_token(token), iso()),
+            "INSERT INTO devices(id, name, role, token_hash, created_at, user_id) "
+            "SELECT ?, ?, ?, ?, ?, id FROM users WHERE id=? AND disabled=0",
+            (device_id, name, role, hash_token(token), iso(), user_id),
         )
+        if conn.execute("SELECT changes()").fetchone()[0] != 1:
+            raise ValueError("用户不存在或已禁用")
     return device_id, token
 
 

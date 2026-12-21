@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import ctypes
 import html
 import json
@@ -46,25 +47,35 @@ if sys.platform.startswith("win"):
     _KERNEL32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
     _KERNEL32.CloseHandle.argtypes = [ctypes.c_void_p]
 
+def _brand_mark() -> str:
+    try:
+        encoded = base64.b64encode((config.BASE_DIR / "assets" / "app_icon.png").read_bytes()).decode("ascii")
+    except OSError:
+        return "<span>聆</span>"
+    return f'<img src="data:image/png;base64,{encoded}" alt="" />'
+
+
 SPLASH_HTML = """<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <style>
-  html, body { margin: 0; height: 100%; background: #0f172a; color: #e2e8f0;
+  html, body { margin: 0; height: 100%; background: #F5F1E8; color: #163C35;
     font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif; }
   .wrap { height: 100%; display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 18px; }
-  .mark { width: 58px; height: 58px; border-radius: 16px;
-    background: linear-gradient(135deg, #38bdf8, #6366f1);
+  .mark { width: 76px; height: 76px; border-radius: 22px; overflow: hidden;
+    background: #163C35;
     display: flex; align-items: center; justify-content: center;
-    font-size: 28px; font-weight: 700; color: #0b1220; }
-  h1 { font-size: 22px; font-weight: 600; margin: 0; letter-spacing: 1px; }
-  p { margin: 0; color: #94a3b8; font-size: 13px; }
+    font-size: 34px; font-weight: 600; color: #F5F1E8; }
+  .mark img { width: 100%; height: 100%; display: block; }
+  h1 { font-size: 24px; font-weight: 600; margin: 0; letter-spacing: 2px; }
+  p { margin: 0; color: #64756B; font-size: 13px; }
+  .tagline { color: #596B61; font-size: 16px; letter-spacing: 1px; }
   .bar { width: 220px; height: 3px; border-radius: 999px; overflow: hidden;
-    background: #1e293b; }
+    background: #E4DED2; }
   .bar span { display: block; width: 40%; height: 100%; border-radius: 999px;
-    background: linear-gradient(90deg, #38bdf8, #818cf8);
+    background: linear-gradient(90deg, #D5B57A, #285B4A);
     animation: slide 1.2s ease-in-out infinite; }
   @keyframes slide { 0% { transform: translateX(-100%); }
     100% { transform: translateX(260%); } }
@@ -72,13 +83,14 @@ SPLASH_HTML = """<!doctype html>
 </head>
 <body>
   <div class="wrap">
-    <div class="mark">录</div>
-    <h1>会议记录 · 本地纪要工作台</h1>
-    <p>正在启动本地服务并检查模型环境…</p>
+    <div class="mark">__BRAND_MARK__</div>
+    <h1>聆序 · 个人工作台</h1>
+    <p class="tagline">记录，让日常有序。</p>
+    <p>正在启动本地工作台…</p>
     <div class="bar"><span></span></div>
   </div>
 </body>
-</html>"""
+</html>""".replace("__BRAND_MARK__", _brand_mark())
 
 
 def _log(message: str) -> None:
@@ -95,7 +107,7 @@ def _log(message: str) -> None:
         pass
 
 
-def _notify(message: str, title: str = "会议记录客户端") -> None:
+def _notify(message: str, title: str = "聆序") -> None:
     _log(message)
     try:
         ctypes.windll.user32.MessageBoxW(None, message, title, 0x40)
@@ -301,12 +313,12 @@ def _run_window(url: str, port: int, process: subprocess.Popen) -> None:
     import webview
 
     window = webview.create_window(
-        "会议记录 · 本地纪要工作台",
+        "聆序 · 个人工作台",
         html=SPLASH_HTML,
         width=1360,
         height=900,
         min_size=(1040, 720),
-        background_color="#0f172a",
+        background_color="#F5F1E8",
     )
 
     def boot() -> None:
@@ -493,7 +505,7 @@ def _window_main() -> int:
         existing = _running_workbench_url()
         if existing and _open_existing_workbench(existing):
             return 0
-        _notify("会议记录工作台正在启动，请稍候。")
+        _notify("聆序工作台正在启动，请稍候。")
         return 0
     _log("=" * 60)
     _log("打开工作台窗口")
@@ -557,7 +569,7 @@ def _tray_main(auto_open: bool = True) -> int:
             return _window_main()
 
     _log("=" * 60)
-    _log("会议记录客户端启动（托盘模式）")
+    _log("聆序客户端启动（托盘模式）")
     _kick_cloud_agent()
 
     pythonw = config.BASE_DIR / ".venv" / "Scripts" / "pythonw.exe"
@@ -607,7 +619,7 @@ def _tray_main(auto_open: bool = True) -> int:
         image.load()
         image = image.copy()
     except Exception:
-        image = Image.new("RGBA", (64, 64), (56, 189, 248, 255))
+        image = Image.new("RGBA", (64, 64), (22, 60, 53, 255))
 
     menu = pystray.Menu(
         pystray.MenuItem("打开工作台（转写与网页总结）", open_workbench, default=True),
@@ -616,7 +628,7 @@ def _tray_main(auto_open: bool = True) -> int:
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("退出", quit_app),
     )
-    icon = pystray.Icon("meeting-notes", image, "会议记录 · 本地纪要工作台", menu)
+    icon = pystray.Icon("meeting-notes", image, "聆序 · 个人工作台", menu)
     if auto_open:
         open_workbench(icon)
     try:

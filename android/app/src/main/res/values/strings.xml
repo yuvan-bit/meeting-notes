@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">会议记录</string>
-    <string name="chat_capture_service">聊天待办采集</string>
-    <string name="share_capture_title">补录聊天</string>
+    <string name="app_name">聆序</string>
+    <string name="brand_english_name">Lingxu</string>
+    <string name="app_tagline">记录，让日常有序。</string>
+    <string name="chat_capture_service">聆序 · 聊天待办采集</string>
+    <string name="share_capture_title">聆序 · 补录聊天</string>
 </resources>

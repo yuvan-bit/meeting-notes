@@ -2,12 +2,14 @@ package com.meetingnotes.app.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.meetingnotes.app.personal.PersonalActions
 
@@ -25,19 +27,35 @@ fun IdentityEditor(app: String, title: String) {
     var groups by remember(profile) { mutableStateOf(profile.groups.joinToString("，")) }
     var direct by remember(profile) { mutableStateOf(profile.direct) }
     var all by remember(profile) { mutableStateOf(profile.everyone) }
-    AlertDialog(onDismissRequest = { show = false }, title = { Text(title) }, text = {
+    AlertDialog(onDismissRequest = { show = false }, title = {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("设置消息身份")
+            Text(title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+    }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("只在本机生效，多个称呼用逗号隔开。群里没有点名的“你”会进入待确认。")
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("仅在本机生效。设置后，应用会用这些信息判断消息是否属于你。")
+            Text("只有明确提到本人、所属组别或已开启的全员任务才会整理为待办；群聊中未点名的“你”不会单独进入待确认。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .toggleable(value = direct, role = Role.Switch, onValueChange = { direct = it }),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text("一对一私聊", Modifier.weight(1f))
-                Switch(checked = direct, onCheckedChange = { direct = it })
+                Switch(checked = direct, onCheckedChange = null)
             }
             OutlinedTextField(names, { names = it.take(160) }, label = { Text("我的昵称或姓名") }, singleLine = true)
             if (!direct) {
                 OutlinedTextField(groups, { groups = it.take(160) }, label = { Text("组别或角色，如第二组、班长") }, singleLine = true)
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .toggleable(value = all, role = Role.Switch, onValueChange = { all = it }),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text("接收本群全员任务", Modifier.weight(1f))
-                    Switch(checked = all, onCheckedChange = { all = it })
+                    Switch(checked = all, onCheckedChange = null)
                 }
             }
         }

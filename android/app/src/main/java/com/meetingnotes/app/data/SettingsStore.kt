@@ -1,19 +1,60 @@
 package com.meetingnotes.app.data
 
 import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.encodeToString
 
-class SettingsStore(context: Context) {
+enum class UiStyle(val storageValue: String) {
+    EXISTING("existing"),
+    CUTAWAY("cutaway");
 
-    private val prefs =
+    companion object {
+        fun fromStored(value: String?): UiStyle =
+            values().firstOrNull { it.storageValue == value } ?: EXISTING
+    }
+}
+
+class SettingsStore internal constructor(
+    private val prefs: SharedPreferences,
+    private val encryptToken: (String) -> String? = TokenCipher::encrypt,
+    private val decryptToken: (String) -> String? = TokenCipher::decrypt,
+) {
+    constructor(context: Context) : this(
         context.applicationContext.getSharedPreferences("meeting_settings", Context.MODE_PRIVATE)
+    )
 
     @Volatile
     private var cachedToken: String? = null
+    @Volatile
+    private var ownerScopeDurable = true
+    @Volatile
+    private var authenticationInvalidated = prefs.getBoolean(KEY_AUTH_INVALIDATED, false)
+    private val mutableAuthenticationState = MutableStateFlow(false)
+    val authenticationState: StateFlow<Boolean> = mutableAuthenticationState.asStateFlow()
+    private val mutableUiStyleState = MutableStateFlow(
+        UiStyle.fromStored(prefs.getString(KEY_UI_STYLE, null)),
+    )
+    val uiStyleState: StateFlow<UiStyle> = mutableUiStyleState.asStateFlow()
+
+    val localDataOwnerScope: String
+        get() = prefs.getString(KEY_LOCAL_DATA_OWNER_SCOPE, "").orEmpty()
+
+    val deviceUserId: String
+        get() {
+            val value = prefs.getString(KEY_DEVICE_USER_ID, LEGACY_USER_ID).orEmpty()
+            return value.takeIf(UserIdValidation::isAllowed) ?: LEGACY_USER_ID
+        }
 
     var serverUrl: String
         get() = prefs.getString(KEY_SERVER_URL, "").orEmpty()
         set(value) {
-            prefs.edit().putString(KEY_SERVER_URL, normalizeUrl(value)).apply()
+            synchronized(this) {
+                prefs.edit().putString(KEY_SERVER_URL, normalizeUrl(value)).apply()
+            }
         }
 
     var token: String
@@ -21,19 +62,22 @@ class SettingsStore(context: Context) {
             cachedToken?.let { return it }
             val encrypted = prefs.getString(KEY_TOKEN_ENCRYPTED, "").orEmpty()
             if (encrypted.isNotBlank()) {
-                TokenCipher.decrypt(encrypted)?.let {
+                decryptToken(encrypted)?.let {
                     cachedToken = it
                     return it
                 }
             }
             val legacy = prefs.getString(KEY_TOKEN, "").orEmpty()
             if (legacy.isNotBlank()) {
-                val migrated = TokenCipher.encrypt(legacy)
+                val migrated = encryptToken(legacy)
                 if (migrated != null) {
-                    prefs.edit()
+                    val saved = prefs.edit()
                         .putString(KEY_TOKEN_ENCRYPTED, migrated)
                         .remove(KEY_TOKEN)
-                        .apply()
+                        .commit()
+                    if (!saved) return ""
+                } else {
+                    return ""
                 }
                 cachedToken = legacy
                 return legacy
@@ -43,13 +87,9 @@ class SettingsStore(context: Context) {
         }
         private set(value) {
             cachedToken = value
-            val encrypted = TokenCipher.encrypt(value)
+            val encrypted = checkNotNull(encryptToken(value)) { "无法安全保存凭据，请解锁设备后重试" }
             val editor = prefs.edit()
-            if (encrypted != null) {
-                editor.putString(KEY_TOKEN_ENCRYPTED, encrypted).remove(KEY_TOKEN)
-            } else {
-                editor.putString(KEY_TOKEN, value)
-            }
+            editor.putString(KEY_TOKEN_ENCRYPTED, encrypted).remove(KEY_TOKEN)
             editor.apply()
         }
 
@@ -84,9 +124,17 @@ class SettingsStore(context: Context) {
         get() = prefs.getLong(KEY_CAPTURE_SINCE, Long.MAX_VALUE)
 
     init {
+        // Old builds only persisted this URL after pairing. It survives unpairing,
+        // so prior local recordings cannot accidentally be claimed by a new login.
+        if (localDataOwnerScope.isBlank() && serverUrl.isNotBlank()) {
+            ownerScopeDurable = prefs.edit().putString(
+                KEY_LOCAL_DATA_OWNER_SCOPE, LocalDataScope.key(serverUrl, LEGACY_USER_ID),
+            ).commit()
+        }
         if (chatCaptureEnabled && !prefs.contains(KEY_CAPTURE_SINCE)) {
             prefs.edit().putLong(KEY_CAPTURE_SINCE, System.currentTimeMillis()).apply()
         }
+        mutableAuthenticationState.value = isPaired
 
     }
 
@@ -101,6 +149,11 @@ class SettingsStore(context: Context) {
         set(value) {
             prefs.edit().putBoolean(KEY_URGENT, value).apply()
         }
+
+    fun setUiStyle(style: UiStyle) {
+        prefs.edit().putString(KEY_UI_STYLE, style.storageValue).apply()
+        mutableUiStyleState.value = style
+    }
 
     var extraPackages: List<String>
         get() = prefs.getString(KEY_EXTRA_PACKAGES, "").orEmpty()
@@ -130,8 +183,18 @@ class SettingsStore(context: Context) {
         }
 
     val isPaired: Boolean
-        get() = serverUrl.isNotBlank() && token.isNotBlank()
+        get() = ownerScopeDurable && !authenticationInvalidated &&
+            serverUrl.isNotBlank() && token.isNotBlank() &&
+            LocalDataScope.permits(localDataOwnerScope, serverUrl, deviceUserId)
 
+    fun requirePairingOwner(serverUrl: String, userId: String) {
+        UserIdValidation.requireAllowed(userId)
+        if (!LocalDataScope.permits(localDataOwnerScope, serverUrl, userId)) {
+            throw LocalDataOwnerMismatch()
+        }
+    }
+
+    @Synchronized
     fun savePairing(
         serverUrl: String,
         token: String,
@@ -139,21 +202,54 @@ class SettingsStore(context: Context) {
         deviceName: String,
         deviceKind: String = "main",
         digestEnabled: Boolean = true,
+        userId: String = LEGACY_USER_ID,
     ) {
-        cachedToken = token
-        val encrypted = TokenCipher.encrypt(token)
+        UserIdValidation.requireAllowed(userId)
+        requirePairingOwner(serverUrl, userId)
+        require(token.isNotBlank() && deviceId.isNotBlank()) { "服务器未返回有效的设备凭据" }
+        // Persist the ownership decision before making any new credential usable.
+        ownerScopeDurable = prefs.edit().putString(
+            KEY_LOCAL_DATA_OWNER_SCOPE, LocalDataScope.key(serverUrl, userId),
+        ).commit()
+        check(ownerScopeDurable) { "无法安全保存本机资料归属，请稍后再试" }
+        val encrypted = checkNotNull(encryptToken(token)) { "无法安全保存凭据，请解锁设备后重试" }
         val editor = prefs.edit()
             .putString(KEY_SERVER_URL, normalizeUrl(serverUrl))
             .putString(KEY_DEVICE_ID, deviceId)
             .putString(KEY_DEVICE_NAME, deviceName)
             .putString(KEY_DEVICE_KIND, deviceKind)
+            .putString(KEY_DEVICE_USER_ID, userId)
+            .putBoolean(KEY_AUTH_INVALIDATED, false)
             .putBoolean(KEY_DIGEST, digestEnabled)
-        if (encrypted != null) {
-            editor.putString(KEY_TOKEN_ENCRYPTED, encrypted).remove(KEY_TOKEN)
-        } else {
-            editor.putString(KEY_TOKEN, token)
-        }
-        editor.apply()
+        editor.putString(KEY_TOKEN_ENCRYPTED, encrypted).remove(KEY_TOKEN)
+        check(editor.commit()) { "无法安全保存连接，请检查存储空间后重试" }
+        cachedToken = token
+        authenticationInvalidated = false
+        mutableAuthenticationState.value = isPaired
+    }
+
+    /** A confirmed 401 locks business entry points while retaining offline files/outbox. */
+    @Synchronized
+    fun invalidateAuthentication(expectedToken: String? = null) {
+        if (expectedToken != null && expectedToken != token) return
+        authenticationInvalidated = true
+        prefs.edit().putBoolean(KEY_AUTH_INVALIDATED, true).commit()
+        mutableAuthenticationState.value = false
+    }
+
+    @Synchronized
+    fun cacheAccountProfile(profile: AccountProfile) {
+        require(profile.userId.isNullOrBlank() || profile.userId == deviceUserId) { "账号资料归属不一致" }
+        val value = profile.copy(userId = profile.userId ?: deviceUserId)
+        check(prefs.edit().putString(KEY_ACCOUNT_PROFILE, Json.encodeToString(value))
+            .putString(KEY_ACCOUNT_PROFILE_SCOPE, localDataOwnerScope).commit()) { "个人资料尚未缓存在本机" }
+    }
+
+    fun cachedAccountProfile(): AccountProfile? {
+        if (prefs.getString(KEY_ACCOUNT_PROFILE_SCOPE, null) != localDataOwnerScope || localDataOwnerScope.isBlank()) return null
+        return runCatching { Json { ignoreUnknownKeys = true }.decodeFromString<AccountProfile>(
+            prefs.getString(KEY_ACCOUNT_PROFILE, null) ?: return null,
+        ) }.getOrNull()?.takeIf { it.userId == deviceUserId }
     }
 
     fun applyDeviceInfo(kind: String, digestEnabled: Boolean) {
@@ -163,6 +259,7 @@ class SettingsStore(context: Context) {
             .apply()
     }
 
+    @Synchronized
     fun clearPairing() {
         cachedToken = ""
         prefs.edit()
@@ -171,10 +268,12 @@ class SettingsStore(context: Context) {
             .remove(KEY_DEVICE_ID)
             .remove(KEY_DEVICE_NAME)
             .remove(KEY_DEVICE_KIND)
+            .remove(KEY_DEVICE_USER_ID)
             .remove(KEY_SOURCE_SYNC)
             .remove(KEY_CAPTURE_SINCE)
             .remove(KEY_CHAT_CAPTURE)
             .apply()
+        mutableAuthenticationState.value = false
     }
 
     companion object {
@@ -184,14 +283,20 @@ class SettingsStore(context: Context) {
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_DEVICE_NAME = "device_name"
         private const val KEY_DEVICE_KIND = "device_kind"
+        private const val KEY_DEVICE_USER_ID = "device_user_id"
+        private const val KEY_LOCAL_DATA_OWNER_SCOPE = "local_data_owner_scope"
         private const val KEY_CHAT_CAPTURE = "chat_capture_enabled"
         private const val KEY_CAPTURE_SINCE = "capture_since_ms"
         private const val KEY_DIGEST = "todo_digest_enabled"
         private const val KEY_URGENT = "todo_urgent_enabled"
+        private const val KEY_UI_STYLE = "ui_style"
         private const val KEY_EXTRA_PACKAGES = "chat_extra_packages"
         private const val KEY_SOURCE_SYNC = "chat_source_sync_at"
         private const val KEY_LAST_UPLOAD_ERROR = "chat_last_upload_error"
         private const val KEY_LAST_UPLOAD_AT = "chat_last_upload_at"
+        private const val KEY_AUTH_INVALIDATED = "authentication_invalidated"
+        private const val KEY_ACCOUNT_PROFILE = "account_profile_cache"
+        private const val KEY_ACCOUNT_PROFILE_SCOPE = "account_profile_cache_scope"
 
         fun normalizeUrl(raw: String): String {
             var url = raw.trim()

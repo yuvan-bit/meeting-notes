@@ -49,10 +49,13 @@ internal fun importAcademic(bytes: ByteArray, monday: String, count: String, per
 
 internal fun Semester.previewNote(): String {
     val occupied = rows.map { it.week }.toSet()
-    val clashes = rows.zipWithNext().firstOrNull { (a, b) -> a.date == b.date && a.end > b.start }
+    val clashWeek = rows.groupBy { it.date }.values.firstNotNullOfOrNull { sameDay ->
+        val lessons = sameDay.map { it.resolvedFor(periods) }
+        conflictingLessonIndexes(lessons).firstOrNull()?.let { lessons[it].week }
+    }
     return buildString {
         append("有课 ").append(occupied.size).append(" 周，首末课在第 ").append(occupied.min()).append(" 至 ").append(occupied.max()).append(" 周。")
         if (weeks > 1 && occupied.size == 1) append("仅发现一周，请核对是否导出整学期。")
-        if (clashes != null) append("第 ").append(clashes.first.week).append(" 周有时间重叠，请核对。")
+        if (clashWeek != null) append("第 ").append(clashWeek).append(" 周有时间重叠，请核对。")
     }
 }

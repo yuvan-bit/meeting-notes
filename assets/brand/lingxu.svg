@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="108" height="108" viewBox="0 0 108 108">
+  <title>聆序 · Lingxu</title>
+  <desc>Two open leaves and one champagne fold: captured moments finding their place.</desc>
+  <defs>
+    <linearGradient id="forest" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#245046" />
+      <stop offset="1" stop-color="#102F2B" />
+    </linearGradient>
+  </defs>
+  <rect width="108" height="108" rx="25" fill="url(#forest)" />
+  <g id="mark">
+    <path fill="#BACBBE" d="M 31 32 C 31 29 33.5 27.5 36 29 L 47 35 C 50 36.6 52 39.5 52 43 L 52 77 L 36 68 C 32.8 66.2 31 63.5 31 60 Z" />
+    <path fill="#F5F1E8" d="M 56 36 L 71 28 C 74.2 26.3 77 28 77 31.5 L 77 60 C 77 63.5 75.2 66.2 72 68 L 56 77 Z" />
+    <path fill="#D5B57A" d="M 65 31.2 L 71 28 C 74.2 26.3 77 28 77 31.5 L 77 42 Z" />
+  </g>
+</svg>

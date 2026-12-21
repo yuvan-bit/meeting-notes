@@ -46,5 +46,5 @@ fun formatBytes(bytes: Long): String {
 fun typeLabel(contentType: String): String = when (contentType) {
     "course" -> "课程"
     "meeting" -> "会议"
-    else -> "自动"
+    else -> "未分类"
 }

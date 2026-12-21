@@ -1,0 +1,30 @@
+[Unit]
+Description=Lingxu durable external processing dispatcher
+After=network-online.target meeting-notes.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=meeting
+Group=meeting
+WorkingDirectory=/opt/meeting-notes
+EnvironmentFile=-/etc/meeting-notes.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/meeting-notes/.venv/bin/python -m server.dispatcher
+Restart=on-failure
+RestartSec=5
+MemoryHigh=180M
+MemoryMax=250M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/meeting-notes
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

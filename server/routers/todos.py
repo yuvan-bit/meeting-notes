@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import base64
 import hashlib
 import json
@@ -22,6 +21,7 @@ from ..chat_common import (
 from ..config import Settings
 from ..deps import get_db, get_settings, require_phone
 from ..schemas import TodoCreate, TodoUpdate
+from ..todo_deadlines import prominence_elapsed as _prominence_elapsed
 from ..utils import iso, new_id, parse_iso, utcnow
 
 router = APIRouter(tags=["todos"])
@@ -50,11 +50,11 @@ def _decode_cursor(value: str) -> tuple[str, str]:
         raise HTTPException(status_code=400, detail="无效的同步游标") from exc
 
 
-def _get_todo(db: sqlite3.Connection, todo_id: str, include_deleted: bool = False):
-    sql = TODO_SELECT + " WHERE t.id=?"
+def _get_todo(db: sqlite3.Connection, todo_id: str, user_id: str, include_deleted: bool = False):
+    sql = TODO_SELECT + " WHERE t.id=? AND t.user_id=?"
     if not include_deleted:
         sql += " AND t.deleted_at IS NULL"
-    return db.execute(sql, (todo_id,)).fetchone()
+    return db.execute(sql, (todo_id, user_id)).fetchone()
 
 
 @router.get("/todos")
@@ -75,8 +75,8 @@ def list_todos(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="since 不是有效时间") from exc
 
-    conditions = ["t.deleted_at IS NULL"]
-    params: list[object] = []
+    conditions = ["t.deleted_at IS NULL", "t.user_id=?"]
+    params: list[object] = [device["user_id"]]
     if scope == "active":
         conditions.append("t.status IN ('suggested','open')")
     elif scope == "completed":
@@ -103,8 +103,8 @@ def list_todos(
     page = rows[:limit]
     next_cursor = _encode_cursor(page[-1]) if has_more and page else None
 
-    tombstone_sql = "SELECT id FROM todos WHERE deleted_at IS NOT NULL"
-    tombstone_params: list[object] = []
+    tombstone_sql = "SELECT id FROM todos WHERE deleted_at IS NOT NULL AND user_id=?"
+    tombstone_params: list[object] = [device["user_id"]]
     if since_value:
         tombstone_sql += " AND deleted_at > ?"
         tombstone_params.append(since_value)
@@ -136,6 +136,14 @@ def create_todo(
     detail, _ = truncate_text(payload.detail, settings.todo_detail_max_chars)
     evidence, _ = truncate_text(payload.evidence, settings.todo_evidence_max_chars)
     db.execute("BEGIN IMMEDIATE")
+    if payload.source_note_id is not None and not db.execute(
+        "SELECT 1 FROM notes WHERE id=? AND user_id=?",
+        (payload.source_note_id, device["user_id"]),
+    ).fetchone():
+        raise HTTPException(status_code=404, detail="笔记不存在")
+    if payload.prominence_started_at and (not payload.source_note_id or
+            payload.status != "open" or not payload.for_me or payload.assignee != "me" or not evidence):
+        raise HTTPException(status_code=400, detail="持续醒目需要明确属于本人的录音任务和原文依据")
     source_id = None
     message_id = payload.source_client_msg_id
     precision = payload.due_precision
@@ -148,7 +156,7 @@ def create_todo(
             (device["id"], message_id),
         ).fetchone()
         if linked:
-            previous = _get_todo(db, linked["todo_id"], include_deleted=True)
+            previous = _get_todo(db, linked["todo_id"], device["user_id"], include_deleted=True)
             if (
                 previous["status"] == "suggested" and not previous["deleted_at"]
                 and payload.status == "open" and payload.for_me and payload.assignee == "me"
@@ -160,18 +168,18 @@ def create_todo(
                     db.execute(
                         "UPDATE todos SET assignee='me', for_me=1, status='open', assignee_name=NULL, "
                         "title=?, detail=?, evidence=?, dedupe_key=?, confidence=1.0, "
-                        "owner_confidence=?, priority=?, due_at=?, due_date=?, due_text=?, "
+                        "owner_confidence=?, priority=?, due_at=?, due_date=?, due_timezone=?, due_text=?, "
                         "due_precision=?, due_inferred=?, updated_at=? WHERE id=?",
                         (title, detail, evidence, todo_dedupe_key(previous["source_id"], title),
                          payload.owner_confidence, payload.priority, payload.due_at,
-                         payload.due_date, payload.due_text, precision,
+                         payload.due_date, payload.due_timezone if payload.due_date and not payload.due_at else None, payload.due_text, precision,
                          int(payload.due_inferred), iso(), previous["id"]),
                     )
                     write_todo_event(db, todo_id=previous["id"], event_type="phone_confirm")
                 from .. import notify
 
                 notify.bump("todos")
-                previous = _get_todo(db, previous["id"], include_deleted=True)
+                previous = _get_todo(db, previous["id"], device["user_id"], include_deleted=True)
             return {**serialize_todo(previous), "duplicate": True}
         message = db.execute(
             "SELECT source_id FROM chat_messages WHERE device_id=? AND client_msg_id=? "
@@ -186,7 +194,7 @@ def create_todo(
             "todo_"
             + hashlib.sha256(f"{device['id']}:{client_id}".encode()).hexdigest()[:24]
         )
-        existing = _get_todo(db, todo_id, include_deleted=True)
+        existing = _get_todo(db, todo_id, device["user_id"], include_deleted=True)
         if existing is not None:
             body = serialize_todo(existing)
             body["duplicate"] = True
@@ -199,13 +207,14 @@ def create_todo(
     now = iso()
     with db:
         db.execute(
-            "INSERT INTO todos(id, source_id, batch_id, created_by_device_id, title, "
+            "INSERT INTO todos(user_id, id, source_id, batch_id, created_by_device_id, title, "
             "detail, assignee, assignee_name, for_me, owner_confidence, due_at, due_date, "
             "due_text, due_precision, due_inferred, recurrence, priority, status, "
             "suggested_done, confidence, evidence, dedupe_key, created_at, updated_at) "
-            "VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, "
+            "VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, "
             "0, 1.0, ?, ?, ?, ?)",
             (
+                device["user_id"],
                 todo_id,
                 source_id,
                 device["id"],
@@ -228,16 +237,25 @@ def create_todo(
                 now,
             ),
         )
+        if due_date and not due_at and payload.due_timezone:
+            db.execute("UPDATE todos SET due_timezone=? WHERE id=?", (payload.due_timezone, todo_id))
         if message_id:
             db.execute(
-                "INSERT INTO todo_message_refs(device_id, client_msg_id, todo_id) VALUES (?,?,?)",
-                (device["id"], message_id, todo_id),
+                "INSERT INTO todo_message_refs(user_id, device_id, client_msg_id, todo_id) VALUES (?,?,?,?)",
+                (device["user_id"], device["id"], message_id, todo_id),
+            )
+        if payload.source_note_id is not None:
+            db.execute(
+                "UPDATE todos SET source_note_id=?, prominence_started_at=? WHERE id=? AND user_id=?",
+                (payload.source_note_id,
+                 iso(min(parse_iso(payload.prominence_started_at), utcnow())) if payload.prominence_started_at else None,
+                 todo_id, device["user_id"]),
             )
         write_todo_event(db, todo_id=todo_id, event_type="create", message=evidence)
     from .. import notify
 
     notify.bump("todos")
-    body = serialize_todo(_get_todo(db, todo_id))
+    body = serialize_todo(_get_todo(db, todo_id, device["user_id"]))
     body["duplicate"] = False
     return body
 
@@ -251,13 +269,13 @@ def update_todo(
     settings: Settings = Depends(get_settings),
 ):
     db.execute("BEGIN IMMEDIATE")
-    row = _get_todo(db, todo_id)
+    row = _get_todo(db, todo_id, device["user_id"])
     if row is None:
         raise HTTPException(status_code=404, detail="待办不存在")
     origin = payload.source_client_msg_id
     if origin:
         automatic_fields = {
-            "due_at", "due_date", "due_text", "due_precision", "due_inferred",
+            "due_at", "due_date", "due_timezone", "due_text", "due_precision", "due_inferred",
             "source_client_msg_id", "client_updated_at",
         }
         if payload.model_fields_set - automatic_fields or not (payload.due_at or payload.due_date):
@@ -278,7 +296,10 @@ def update_todo(
             or newer_task_message(db, todo_id, message["posted_at"])
         ):
             return serialize_todo(row)
-    if payload.client_updated_at and not origin:
+    cancellation_only = bool(payload.prominence_cancelled_at) and not (
+        payload.model_fields_set - {"prominence_cancelled_at", "client_updated_at"}
+    )
+    if payload.client_updated_at and not origin and not cancellation_only:
         try:
             client_time = parse_iso(payload.client_updated_at)
         except ValueError as exc:
@@ -320,6 +341,7 @@ def update_todo(
             precision = "datetime" if due_at else "date" if due_date else "none"
         updates["due_at"] = due_at
         updates["due_date"] = due_date
+        updates["due_timezone"] = (payload.due_timezone or row["due_timezone"]) if due_date and not due_at else None
         updates["due_precision"] = precision
         updates["due_text"] = (
             payload.due_text if payload.due_text is not None else row["due_text"]
@@ -329,12 +351,21 @@ def update_todo(
             if payload.due_inferred is not None
             else bool(row["due_inferred"])
         )
+    elif "due_timezone" in payload.model_fields_set:
+        updates["due_timezone"] = payload.due_timezone if row["due_date"] and not row["due_at"] else None
 
     now = iso()
     event_type = "update"
+    if _prominence_elapsed(row, parse_iso(now)):
+        updates["prominence_cancelled_at"] = now
+    if payload.prominence_cancelled_at and row["prominence_started_at"]:
+        updates["prominence_cancelled_at"] = row["prominence_cancelled_at"] or now
+        event_type = "cancel_prominence"
     if payload.status is not None:
         updates["status"] = payload.status
         updates["completed_at"] = now if payload.status == "done" else None
+        if payload.status == "done" and row["prominence_started_at"]:
+            updates["prominence_cancelled_at"] = row["prominence_cancelled_at"] or now
         event_type = "status"
     updates["updated_at"] = now
 
@@ -342,8 +373,8 @@ def update_todo(
         if origin:
             event_type = "auto_schedule"
             db.execute(
-                "INSERT INTO todo_message_refs(device_id, client_msg_id, todo_id) VALUES (?,?,?)",
-                (device["id"], origin, todo_id),
+                "INSERT INTO todo_message_refs(user_id, device_id, client_msg_id, todo_id) VALUES (?,?,?,?)",
+                (device["user_id"], device["id"], origin, todo_id),
             )
         assignments = ", ".join(f"{name}=?" for name in updates)
         db.execute(
@@ -359,7 +390,7 @@ def update_todo(
     from .. import notify
 
     notify.bump("todos")
-    return serialize_todo(_get_todo(db, todo_id))
+    return serialize_todo(_get_todo(db, todo_id, device["user_id"]))
 
 
 def _conflict(row: sqlite3.Row) -> dict:
@@ -373,12 +404,13 @@ def _conflict(row: sqlite3.Row) -> dict:
 def _change_status(
     db: sqlite3.Connection,
     todo_id: str,
+    user_id: str,
     *,
     event_type: str,
     status: str,
     completed: bool,
 ) -> dict:
-    row = _get_todo(db, todo_id)
+    row = _get_todo(db, todo_id, user_id)
     if row is None:
         raise HTTPException(status_code=404, detail="待办不存在")
     if row["status"] == status and (
@@ -386,16 +418,19 @@ def _change_status(
     ):
         return serialize_todo(row)
     now = iso()
+    stop_prominence = completed or _prominence_elapsed(row, parse_iso(now))
     with db:
         db.execute(
-            "UPDATE todos SET status=?, completed_at=?, updated_at=? WHERE id=?",
-            (status, now if completed else None, now, todo_id),
+            "UPDATE todos SET status=?, completed_at=?, updated_at=?, "
+            "prominence_cancelled_at=CASE WHEN ? AND prominence_started_at IS NOT NULL "
+            "THEN COALESCE(prominence_cancelled_at, ?) ELSE prominence_cancelled_at END WHERE id=?",
+            (status, now if completed else None, now, stop_prominence, now, todo_id),
         )
         write_todo_event(db, todo_id=todo_id, event_type=event_type)
     from .. import notify
 
     notify.bump("todos")
-    return serialize_todo(_get_todo(db, todo_id))
+    return serialize_todo(_get_todo(db, todo_id, user_id))
 
 
 @router.post("/todos/{todo_id}/complete")
@@ -406,7 +441,7 @@ def complete_todo(
     settings: Settings = Depends(get_settings),
 ):
     return _change_status(
-        db, todo_id, event_type="complete", status="done", completed=True
+        db, todo_id, device["user_id"], event_type="complete", status="done", completed=True
     )
 
 
@@ -418,7 +453,7 @@ def reopen_todo(
     settings: Settings = Depends(get_settings),
 ):
     return _change_status(
-        db, todo_id, event_type="reopen", status="open", completed=False
+        db, todo_id, device["user_id"], event_type="reopen", status="open", completed=False
     )
 
 
@@ -430,7 +465,7 @@ def dismiss_todo(
     settings: Settings = Depends(get_settings),
 ):
     return _change_status(
-        db, todo_id, event_type="dismiss", status="dismissed", completed=False
+        db, todo_id, device["user_id"], event_type="dismiss", status="dismissed", completed=False
     )
 
 
@@ -441,7 +476,7 @@ def delete_todo(
     db: sqlite3.Connection = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
-    row = _get_todo(db, todo_id, include_deleted=True)
+    row = _get_todo(db, todo_id, device["user_id"], include_deleted=True)
     if row is None:
         raise HTTPException(status_code=404, detail="待办不存在")
     if row["deleted_at"] is None:
@@ -467,7 +502,7 @@ def delete_all_todos(
 ):
     if not all:
         raise HTTPException(status_code=400, detail="需要 all=true 才能删除全部待办")
-    rows = db.execute("SELECT id FROM todos WHERE deleted_at IS NULL").fetchall()
+    rows = db.execute("SELECT id FROM todos WHERE deleted_at IS NULL AND user_id=?", (device["user_id"],)).fetchall()
     now = iso()
     with db:
         for row in rows:
@@ -488,11 +523,8 @@ async def todo_notifications(
     since: int = Query(default=0, ge=0),
     wait: int = Query(default=0, ge=0, le=30),
     device: dict = Depends(require_phone),
+    settings: Settings = Depends(get_settings),
 ):
-    from .. import notify
+    from .. import sync_events
 
-    version = notify.current_version("todos")
-    if wait and version <= since:
-        await asyncio.to_thread(notify.wait_for_change, since, float(wait), "todos")
-        version = notify.current_version("todos")
-    return {"version": version, "changed": version > since}
+    return await sync_events.poll(settings.db_path, device["user_id"], "todos", since, float(wait))

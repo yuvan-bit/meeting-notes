@@ -1,5 +1,6 @@
 import java.io.FileInputStream
 import java.util.Properties
+import java.net.URI
 
 plugins {
     id("com.android.application")
@@ -9,6 +10,21 @@ plugins {
 }
 
 val keystorePropertiesFile = rootProject.file("keystore.properties")
+val emulatorTestBuild = providers.gradleProperty("emulatorTest").orNull == "true"
+val publicBaseUrl = providers.gradleProperty("publicBaseUrl")
+    .orElse(providers.environmentVariable("MEETING_PUBLIC_BASE_URL")).orNull.orEmpty().trim().trimEnd('/')
+if (publicBaseUrl.isNotBlank()) {
+    val endpoint = runCatching { URI(publicBaseUrl) }.getOrNull()
+    require(endpoint != null && endpoint.scheme == "https" && !endpoint.host.isNullOrBlank() &&
+        endpoint.rawUserInfo == null && endpoint.rawQuery == null && endpoint.rawFragment == null &&
+        (endpoint.port == -1 || endpoint.port in 1..65535) &&
+        Regex("(?:/[A-Za-z0-9_-]+)*").matches(endpoint.rawPath.orEmpty())) {
+        "publicBaseUrl must use HTTPS and optional plain path segments without credentials, query, fragment, dot segments or escapes."
+    }
+}
+if (emulatorTestBuild && gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }) {
+    throw GradleException("-PemulatorTest=true is only for debug emulator builds; release ABI must stay arm64-v8a.")
+}
 val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile.exists()) {
         FileInputStream(keystorePropertiesFile).use { load(it) }
@@ -34,16 +50,26 @@ android {
         applicationId = "com.meetingnotes.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.4.7"
+        versionCode = 28
+        versionName = "0.4.18"
+        buildConfigField("String", "PUBLIC_BASE_URL", "\"${publicBaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField(
             "boolean",
             "COURSE_UI_PREVIEW",
             (providers.gradleProperty("courseUiPreview").orNull == "true").toString(),
         )
+        buildConfigField(
+            "boolean",
+            "PORTAL_UI_PREVIEW",
+            (providers.gradleProperty("portalUiPreview").orNull == "true").toString(),
+        )
         // OCR 依赖的 onnxruntime 自带四种 ABI；本应用只装在这台 arm64 主力手机上，避免安装包膨胀到约 63 MB。
         ndk {
-            abiFilters += listOf("arm64-v8a")
+            abiFilters += if (emulatorTestBuild) {
+                listOf("arm64-v8a", "x86_64")
+            } else {
+                listOf("arm64-v8a")
+            }
         }
     }
 
@@ -52,6 +78,20 @@ android {
         defaultConfig.testInstrumentationRunner = "com.meetingnotes.app.ReplayInstrumentation"
         buildTypes.getByName("debug") {
             applicationIdSuffix = ".replay"
+        }
+    }
+    if (providers.gradleProperty("portalQrProbe").orNull == "true") {
+        defaultConfig.testInstrumentationRunner = "com.meetingnotes.app.PortalQrInstrumentation"
+        buildTypes.getByName("debug") {
+            applicationIdSuffix = ".portalprobe"
+        }
+    }
+    // A disposable, separately signed UI canvas package for visual QA. It never
+    // shares preferences, credentials, databases or recordings with the main app.
+    if (providers.gradleProperty("cutawayUiPreview").orNull == "true") {
+        defaultConfig.testInstrumentationRunner = "com.meetingnotes.app.CutawayUiPreviewInstrumentation"
+        buildTypes.getByName("debug") {
+            applicationIdSuffix = ".cutawaypreview"
         }
     }
 

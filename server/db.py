@@ -1,7 +1,64 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
+import re
+import secrets
+
+LEGACY_USER_ID = "legacy-owner"
+_NUMERIC_USER_ID = re.compile(r"^[0-9]+$")
+
+
+def is_numeric_user_id(value: object) -> bool:
+    """Return whether *value* is a valid ordinary user identifier.
+
+    ``legacy-owner`` is deliberately kept outside this predicate.  It is a
+    compatibility owner for data created before account registration existed,
+    rather than an identifier that can be assigned to a new account.
+    """
+    return isinstance(value, str) and bool(_NUMERIC_USER_ID.fullmatch(value))
+
+
+def validate_user_id(value: str, *, allow_legacy: bool = True) -> str:
+    """Validate an owner ID at service boundaries.
+
+    Ordinary users must use digits only.  The one historical owner sentinel is
+    accepted where a route still needs to read or claim pre-account data.
+    """
+    if allow_legacy and value == LEGACY_USER_ID:
+        return value
+    if not is_numeric_user_id(value):
+        raise ValueError("普通用户ID必须为纯数字")
+    return value
+
+
+def next_user_id(conn: sqlite3.Connection) -> str:
+    """Allocate a fixed-width, unpredictable numeric user ID.
+
+    Registration/migration holds a write transaction while calling this
+    helper. Collision checks remain authoritative even though the 15-digit
+    space makes collisions unlikely. IDs stay text in SQLite for compatibility.
+    """
+    for _ in range(128):
+        candidate = str(secrets.randbelow(900_000_000_000_000) + 100_000_000_000_000)
+        if not conn.execute("SELECT 1 FROM users WHERE id=?", (candidate,)).fetchone():
+            return candidate
+    raise RuntimeError("无法分配新的数字用户ID")
+
+
+def reassign_user_owner(conn: sqlite3.Connection, old_id: str, new_id: str) -> None:
+    """Move an existing user's ownership key and all owner-scoped rows.
+
+    The caller must hold a write transaction and ensure ``new_id`` is unused.
+    This is used both by database migration and when a legacy owner becomes an
+    ordinary registered account.
+    """
+    tables = _tables_with_user_id(conn)
+    conn.execute("PRAGMA defer_foreign_keys=ON")
+    conn.execute("UPDATE users SET id=? WHERE id=?", (new_id, old_id))
+    for table in tables:
+        conn.execute(f"UPDATE {table} SET user_id=? WHERE user_id=?", (new_id, old_id))
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices (
@@ -263,6 +320,184 @@ CREATE TABLE IF NOT EXISTS todo_events (
 CREATE INDEX IF NOT EXISTS idx_todo_events_todo ON todo_events(todo_id, created_at);
 """
 
+ACCOUNT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    username TEXT UNIQUE,
+    email TEXT UNIQUE,
+    password_hash TEXT,
+    display_name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    email_verified_at TEXT,
+    disabled INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS user_profiles (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    nickname TEXT NOT NULL,
+    avatar_id TEXT,
+    grade TEXT,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS account_invites (
+    id TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    used_at TEXT,
+    revoked_at TEXT,
+    invited_email TEXT,
+    user_id TEXT REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS user_sessions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id),
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    revoked INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id, revoked);
+CREATE TABLE IF NOT EXISTS registration_email_challenges (
+    email_hash TEXT PRIMARY KEY,
+    invite_hash TEXT NOT NULL,
+    code_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    sent_at TEXT,
+    status TEXT NOT NULL CHECK(status IN ('pending','sent','failed')),
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    consumed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_registration_challenges_expiry
+    ON registration_email_challenges(expires_at, consumed_at);
+CREATE TABLE IF NOT EXISTS registration_email_send_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recipient_hash TEXT NOT NULL,
+    source_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_registration_email_recipient_time
+    ON registration_email_send_events(recipient_hash, created_at);
+CREATE INDEX IF NOT EXISTS idx_registration_email_source_time
+    ON registration_email_send_events(source_hash, created_at);
+"""
+
+# Additive columns preserve existing file paths, IDs and device token hashes.
+# The old single-user inserts remain compatible; new routes always set owner.
+TENANT_PARENTS = {
+    "devices": None,
+    "pairing_codes": None,
+    "recordings": ("devices", "device_id"),
+    "recording_chunks": ("recordings", "recording_id"),
+    "jobs": ("recordings", "recording_id"),
+    "notes": ("jobs", "job_id"),
+    "events": ("jobs", "job_id"),
+    "device_settings": ("devices", "device_id"),
+    "device_health": ("devices", "device_id"),
+    "chat_sources": None,
+    "chat_batches": ("devices", "device_id"),
+    "chat_messages": ("chat_batches", "batch_id"),
+    "todos": ("devices", "created_by_device_id"),
+    "todo_message_refs": ("todos", "todo_id"),
+    "todo_events": ("todos", "todo_id"),
+}
+
+
+def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def _tables_with_user_id(conn: sqlite3.Connection) -> list[str]:
+    tables: list[str] = []
+    for row in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+    ):
+        name = row["name"]
+        if name != "users" and "user_id" in _columns(conn, name):
+            tables.append(name)
+    return tables
+
+
+def _migrate_ordinary_user_ids(conn: sqlite3.Connection) -> None:
+    """Convert pre-account owner IDs to numeric IDs in place.
+
+    ``legacy-owner`` is the sole compatibility sentinel and remains stable so
+    old recordings can still be claimed.  Any other existing user row is an
+    ordinary account and receives a fresh numeric ID.  User-scoped rows are
+    updated in the same transaction, including tables created by optional
+    feature modules when an existing database already contains them.
+    """
+    rows = conn.execute(
+        "SELECT id FROM users WHERE id<>? AND ("
+        "id IS NULL OR id NOT GLOB '[0-9]*' OR id GLOB '*[^0-9]*'"
+        ") ORDER BY created_at, id",
+        (LEGACY_USER_ID,),
+    ).fetchall()
+    if not rows:
+        return
+    for row in rows:
+        old_id = row["id"]
+        new_id = next_user_id(conn)
+        reassign_user_owner(conn, old_id, new_id)
+
+
+def _migrate_tenants(conn: sqlite3.Connection) -> None:
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    conn.execute(
+        "INSERT OR IGNORE INTO users(id, display_name, created_at) VALUES (?, ?, ?)",
+        (LEGACY_USER_ID, "原用户", now),
+    )
+    for table, parent in TENANT_PARENTS.items():
+        if "user_id" not in _columns(conn, table):
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN user_id TEXT NOT NULL DEFAULT '{LEGACY_USER_ID}'")
+            if parent is not None:
+                parent_table, key = parent
+                conn.execute(
+                    f"UPDATE {table} SET user_id=COALESCE("
+                    f"(SELECT user_id FROM {parent_table} WHERE id={table}.{key}), ?)",
+                    (LEGACY_USER_ID,),
+                )
+            if table == "todos":
+                conn.execute(
+                    "UPDATE todos SET user_id=COALESCE("
+                    "(SELECT user_id FROM devices WHERE id=todos.created_by_device_id),"
+                    "(SELECT user_id FROM chat_batches WHERE id=todos.batch_id),"
+                    "(SELECT user_id FROM chat_sources WHERE id=todos.source_id), ?)",
+                    (LEGACY_USER_ID,),
+                )
+        conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{table}_user ON {table}(user_id)")
+    # The old global title uniqueness would merge same-named conversations.
+    conn.execute("DROP INDEX IF EXISTS idx_chat_sources_key")
+    conn.execute(
+        "CREATE UNIQUE INDEX idx_chat_sources_key "
+        "ON chat_sources(user_id, provider, app, normalized_title)"
+    )
+    for name in ("upload_updated_at", "assembly_token", "assembly_started_at"):
+        if name not in _columns(conn, "recordings"):
+            conn.execute(f"ALTER TABLE recordings ADD COLUMN {name} TEXT")
+            if name == "upload_updated_at":
+                conn.execute("UPDATE recordings SET upload_updated_at=created_at")
+    # Account identity and profile columns are additive so existing databases
+    # retain their user IDs, sessions and device ownership.
+    for name, declaration in (("email", "TEXT"), ("email_verified_at", "TEXT")):
+        if name not in _columns(conn, "users"):
+            conn.execute(f"ALTER TABLE users ADD COLUMN {name} {declaration}")
+    for name in ("revoked_at", "invited_email"):
+        if name not in _columns(conn, "account_invites"):
+            conn.execute(f"ALTER TABLE account_invites ADD COLUMN {name} TEXT")
+    for name in ("school", "avatar_asset_id"):
+        if name not in _columns(conn, "user_profiles"):
+            conn.execute(f"ALTER TABLE user_profiles ADD COLUMN {name} TEXT")
+    for name in ("source_note_id", "prominence_started_at", "prominence_cancelled_at", "due_timezone"):
+        if name not in _columns(conn, "todos"):
+            conn.execute(f"ALTER TABLE todos ADD COLUMN {name} TEXT")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email)")
+    _migrate_ordinary_user_ids(conn)
+    conn.execute(
+        "INSERT OR IGNORE INTO user_profiles(user_id, nickname, avatar_id, grade, updated_at) "
+        "SELECT id, display_name, NULL, NULL, created_at FROM users"
+    )
+
 
 def connect(path: str | Path) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path), timeout=30, check_same_thread=False)
@@ -279,9 +514,12 @@ def init_db(path: str | Path) -> None:
     conn = connect(path)
     try:
         conn.executescript(SCHEMA)
+        conn.executescript(ACCOUNT_SCHEMA)
+        conn.execute("BEGIN IMMEDIATE")
         if "summary_status" not in {row["name"] for row in conn.execute("PRAGMA table_info(notes)")}:
             conn.execute("ALTER TABLE notes ADD COLUMN summary_status TEXT NOT NULL DEFAULT 'ready'")
-        conn.execute("PRAGMA user_version=2")
+        _migrate_tenants(conn)
+        conn.execute("PRAGMA user_version=6")
         conn.commit()
     finally:
         conn.close()

@@ -11,17 +11,22 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.meetingnotes.app.capture.CaptureUploadScheduler
 import com.meetingnotes.app.course.CourseUiPreviewScreen
+import com.meetingnotes.app.course.AcademicPortalDialog
 import com.meetingnotes.app.data.LocalRecording
 import com.meetingnotes.app.notify.DailyDigestScheduler
 import com.meetingnotes.app.sync.ChatMaintenanceScheduler
 import com.meetingnotes.app.sync.TodoSyncScheduler
+import com.meetingnotes.app.sync.SemesterPublicationScheduler
 import com.meetingnotes.app.ui.AppRoot
 import com.meetingnotes.app.ui.theme.MeetingTheme
+import com.meetingnotes.app.data.UiStyle
 import com.meetingnotes.app.upload.UploadScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -30,6 +35,7 @@ class MainActivity : ComponentActivity() {
 
     private var lastWarmupMs = 0L
     private val taskLink = androidx.compose.runtime.mutableStateOf<String?>(null)
+    private val courseScenario = androidx.compose.runtime.mutableStateOf("week")
 
     private fun receiveTask(intent: android.content.Intent?) {
         if (intent?.action == com.meetingnotes.app.personal.Reminders.OPEN) {
@@ -41,6 +47,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         receiveTask(intent)
+        if (BuildConfig.COURSE_UI_PREVIEW) courseScenario.value = intent.getStringExtra("course_preview_scenario") ?: "week"
     }
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -48,15 +55,20 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         receiveTask(intent)
+        if (BuildConfig.COURSE_UI_PREVIEW) courseScenario.value = intent?.getStringExtra("course_preview_scenario") ?: "week"
         enableEdgeToEdge()
         setContent {
-            MeetingTheme {
+            val settings = (application as MeetingApp).container.settings
+            val uiStyle by settings.uiStyleState.collectAsState()
+            MeetingTheme(cutaway = uiStyle == UiStyle.CUTAWAY) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
                 ) {
-                    if (BuildConfig.COURSE_UI_PREVIEW) {
-                        CourseUiPreviewScreen()
+                    if (BuildConfig.PORTAL_UI_PREVIEW) {
+                        AcademicPortalDialog(onClose = { finish() }, onTable = { _, _ -> })
+                    } else if (BuildConfig.COURSE_UI_PREVIEW) {
+                        androidx.compose.runtime.key(courseScenario.value) { CourseUiPreviewScreen(courseScenario.value) }
                     } else {
                         AppRoot(taskLink.value) { taskLink.value = null }
                     }
@@ -67,7 +79,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (BuildConfig.COURSE_UI_PREVIEW) return
+        if (BuildConfig.COURSE_UI_PREVIEW || BuildConfig.PORTAL_UI_PREVIEW) return
         val container = (application as MeetingApp).container
         container.recordings.items.value
             .filter {
@@ -91,6 +103,7 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch(Dispatchers.IO) { com.meetingnotes.app.personal.Reminders.reconcile(applicationContext, true) }
             CaptureUploadScheduler.enqueue(this)
             TodoSyncScheduler.enqueue(this)
+            SemesterPublicationScheduler.schedule(this)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
                 PackageManager.PERMISSION_GRANTED

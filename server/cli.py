@@ -5,10 +5,12 @@ import json
 import shutil
 
 from .app_update import ReleaseError, publish_apk
+from .accounts import issue_invite, revoke_invite
 from .cleanup import cleanup
 from .config import Settings
-from .db import connect, init_db
+from .db import LEGACY_USER_ID, connect, init_db
 from .pairing import issue_pairing_code, revoke_device
+from .processing import init_processing
 from .utils import human_bytes
 
 
@@ -16,13 +18,17 @@ def _settings() -> Settings:
     settings = Settings.from_env()
     settings.ensure_dirs()
     init_db(settings.db_path)
+    init_processing(settings.db_path)
     return settings
 
 
-def _pair_code(settings: Settings, role: str, ttl: int) -> int:
+def _pair_code(settings: Settings, role: str, ttl: int, user_id: str = LEGACY_USER_ID) -> int:
     conn = connect(settings.db_path)
     try:
-        code, expires_at = issue_pairing_code(conn, settings, role, ttl)
+        code, expires_at = issue_pairing_code(conn, settings, role, ttl, user_id=user_id)
+    except ValueError as exc:
+        print(str(exc))
+        return 1
     finally:
         conn.close()
     print(f"配对码：{code}")
@@ -30,6 +36,37 @@ def _pair_code(settings: Settings, role: str, ttl: int) -> int:
     print(f"有效期至：{expires_at}")
     print("配对码只显示一次，请立即在客户端输入。")
     return 0
+
+
+def _invite_code(settings: Settings, ttl: int, user_id: str | None, invited_email: str | None) -> int:
+    conn = connect(settings.db_path)
+    try:
+        code, expires_at = issue_invite(
+            conn, ttl_seconds=ttl, user_id=user_id, invited_email=invited_email,
+        )
+    except ValueError as exc:
+        print(str(exc))
+        return 1
+    finally:
+        conn.close()
+    print(f"注册邀请：{code}")
+    print(f"有效期至：{expires_at}")
+    if user_id:
+        print(f"用于认领已有用户：{user_id}，原有设备与资料将保留。")
+    if invited_email:
+        print(f"绑定邮箱：{invited_email.strip().lower()}（注册时必须使用此邮箱）。")
+    print("邀请只显示一次；注册成功后失效。请通过可信渠道交给目标用户。")
+    return 0
+
+
+def _revoke_invite(settings: Settings, invite_code: str) -> int:
+    conn = connect(settings.db_path)
+    try:
+        revoked = revoke_invite(conn, invite_code)
+    finally:
+        conn.close()
+    print("邀请码已撤销" if revoked else "邀请码不存在、已使用或已撤销")
+    return 0 if revoked else 1
 
 
 def _cleanup(settings: Settings) -> int:
@@ -118,13 +155,20 @@ def _revoke(settings: Settings, device_id: str) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="会议记录云端运维工具")
+    parser = argparse.ArgumentParser(description="聆序云端运维工具")
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("init-db", help="初始化数据库")
     pair = sub.add_parser("pair-code", help="生成一次性配对码")
     pair.add_argument("--role", choices=["phone", "pc"], default="phone")
     pair.add_argument("--ttl", type=int, default=600, help="有效期秒数")
+    pair.add_argument("--user-id", default=LEGACY_USER_ID, help="绑定的已有用户ID")
+    invite = sub.add_parser("invite-code", help="生成一次性账号注册邀请")
+    invite.add_argument("--ttl", type=int, default=86400, help="有效期秒数（60秒至7天）")
+    invite.add_argument("--email", help="绑定目标邮箱；填写后注册时必须使用此邮箱")
+    invite.add_argument("--claim-user", help="认领尚无登录身份的已有用户，例如 legacy-owner")
+    revoke = sub.add_parser("revoke-invite", help="撤销尚未使用的邀请码")
+    revoke.add_argument("invite_code", help="要撤销的邀请码")
     sub.add_parser("cleanup", help="执行保留策略清理")
     sub.add_parser("stats", help="查看统计")
     sub.add_parser("list-devices", help="列出设备")
@@ -142,7 +186,11 @@ def main() -> int:
         print(f"数据库已初始化：{settings.db_path}")
         return 0
     if args.command == "pair-code":
-        return _pair_code(settings, args.role, args.ttl)
+        return _pair_code(settings, args.role, args.ttl, args.user_id)
+    if args.command == "invite-code":
+        return _invite_code(settings, args.ttl, args.claim_user, args.email)
+    if args.command == "revoke-invite":
+        return _revoke_invite(settings, args.invite_code)
     if args.command == "cleanup":
         return _cleanup(settings)
     if args.command == "stats":

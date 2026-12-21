@@ -10,6 +10,7 @@ from .config import Settings
 from .db import connect
 from .storage import remove_tree
 from .utils import iso, utcnow
+from .uploads import UploadBusy, upload_lock, recover_assemblies
 
 
 def _delete_audio(
@@ -154,18 +155,46 @@ def cleanup(settings: Settings, conn: sqlite3.Connection | None = None) -> dict:
                 )
 
         upload_cutoff = iso(now - timedelta(days=7))
+        stats.update(recover_assemblies(conn, settings))
         stale = conn.execute(
-            "SELECT id FROM recordings WHERE status='uploading' AND created_at < ?",
+            "SELECT id FROM recordings WHERE status='uploading' AND COALESCE(upload_updated_at, created_at) < ?",
             (upload_cutoff,),
         ).fetchall()
         for row in stale:
-            remove_tree(settings.tmp_dir / row["id"])
-            with conn:
-                conn.execute("DELETE FROM recordings WHERE id=?", (row["id"],))
-            stats["stale_uploads_deleted"] += 1
+            try:
+                with upload_lock(settings, row["id"]):
+                    # Recheck after acquiring the lock: a new chunk may have
+                    # refreshed this session since the candidate scan.
+                    with conn:
+                        expired = conn.execute(
+                            "UPDATE recordings SET status='expired' WHERE id=? AND status='uploading' "
+                            "AND COALESCE(upload_updated_at, created_at) < ?",
+                            (row["id"], upload_cutoff),
+                        ).rowcount
+                        if expired:
+                            conn.execute("DELETE FROM recording_chunks WHERE recording_id=?", (row["id"],))
+                    if expired:
+                        remove_tree(settings.tmp_dir / row["id"])
+                        with conn:
+                            conn.execute("DELETE FROM recordings WHERE id=? AND status='expired'", (row["id"],))
+                        stats["stale_uploads_deleted"] += 1
+            except UploadBusy:
+                continue
 
         temp_cutoff = time.time() - 48 * 3600
+        live_uploads = conn.execute(
+            "SELECT id, status, assembly_token FROM recordings WHERE status IN ('uploading','assembling')"
+        ).fetchall()
+        live_upload_ids = {row["id"] for row in live_uploads}
+        live_assemblies = {f"{row['id']}.{row['assembly_token']}.assembling"
+                           for row in live_uploads if row["status"] == "assembling"}
         for path in settings.tmp_dir.iterdir():
+            # A live upload uses DB activity, not the directory's mtime. The
+            # directory can be old even when files inside are still arriving.
+            if path.name == ".upload-locks" or path.name in live_upload_ids:
+                continue
+            if path.name in live_assemblies:
+                continue
             try:
                 if path.stat().st_mtime >= temp_cutoff:
                     continue
@@ -189,7 +218,7 @@ def cleanup(settings: Settings, conn: sqlite3.Connection | None = None) -> dict:
         deletable = [
             row
             for row in rows
-            if not row["pinned"] and row["job_status"] in {"done", "failed"}
+            if not row["pinned"] and row["job_status"] in {"done", "failed", "partial", "cancelled"}
         ]
 
         deleted_ids: set[str] = set()

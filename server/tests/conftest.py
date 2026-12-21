@@ -22,6 +22,11 @@ def settings(tmp_path: Path) -> Settings:
         max_chunk_bytes=8,
         max_upload_bytes=1024,
         audio_retention_days=30,
+        email_verification_enabled=True,
+        email_smtp_username="noreply@example.test",
+        email_smtp_password="synthetic-test-password",
+        email_sender="noreply@example.test",
+        email_total_send_cap=2000,
     )
     value.ensure_dirs()
     init_db(value.db_path)
@@ -31,6 +36,12 @@ def settings(tmp_path: Path) -> Settings:
 @pytest.fixture
 def client(settings: Settings):
     app = create_app(settings)
+    app.state.registration_test_mailbox = []
+
+    def capture_mail(settings, recipient: str, code: str) -> None:
+        app.state.registration_test_mailbox.append({"recipient": recipient, "code": code})
+
+    app.state.registration_mailer = capture_mail
     with TestClient(app) as test_client:
         yield test_client
 
@@ -38,6 +49,15 @@ def client(settings: Settings):
 def make_pairing_code(settings: Settings, role: str = "phone") -> str:
     conn = connect(settings.db_path)
     try:
+        # Existing integration tests exercise legacy data ownership, so mark
+        # the synthetic owner as already credentialed. Production migrations
+        # leave this field null and therefore cannot pair through the legacy
+        # CLI route.
+        with conn:
+            conn.execute(
+                "UPDATE users SET email='legacy-owner@example.test', "
+                "password_hash='synthetic-existing-password-hash' WHERE id='legacy-owner'"
+            )
         code, _ = issue_pairing_code(conn, settings, role)
         return code
     finally:
@@ -62,6 +82,27 @@ def pair(
 
 def auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
+
+
+def request_registration_code(client: TestClient, invite_code: str, email: str) -> str:
+    response = client.post("/api/v1/accounts/registration-codes", json={
+        "invite_code": invite_code,
+        "email": email,
+    })
+    assert response.status_code == 202, response.text
+    matches = [
+        item["code"] for item in client.app.state.registration_test_mailbox
+        if item["recipient"] == email.strip().lower()
+    ]
+    assert matches, "synthetic mailer did not capture an eligible registration code"
+    return matches[-1]
+
+
+def claim_headers(client: TestClient, token: str, job_id: str) -> dict[str, str]:
+    response = client.post(f"/api/v1/agent/jobs/{job_id}/claim", headers=auth(token))
+    assert response.status_code == 200, response.text
+    lease = response.json()
+    return {**auth(token), "X-Job-Attempt": str(lease.get("attempts", 1))}
 
 
 def create_recording(client: TestClient, token: str, data: bytes, **overrides):
@@ -119,7 +160,7 @@ def submit_result(client: TestClient, token: str, job_id: str, content_type: str
     ]
     response = client.post(
         f"/api/v1/agent/jobs/{job_id}/result",
-        headers=auth(token),
+        headers=claim_headers(client, token, job_id),
         files=files,
     )
     assert response.status_code == 200, response.text

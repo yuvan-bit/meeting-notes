@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import base64
 import inspect
 import os
+import re
 import subprocess
 import sys
 import traceback
@@ -51,85 +53,221 @@ WORKSPACE_THEME = gr.themes.Soft(
     secondary_hue=gr.themes.colors.orange,
     neutral_hue=gr.themes.colors.stone,
 ).set(
-    body_background_fill="#F5F3EC",
-    body_background_fill_dark="#151A17",
-    body_text_color="#193A31",
-    body_text_color_dark="#E8E7DF",
-    block_background_fill="#FFFDF8",
-    block_background_fill_dark="#202722",
-    block_border_color="#E1DDD2",
-    block_border_color_dark="#39433C",
-    button_primary_background_fill="#285B4A",
-    button_primary_background_fill_hover="#204A3D",
-    button_primary_background_fill_dark="#39735E",
+    body_background_fill="#F5F1E8",
+    body_background_fill_dark="#141C19",
+    body_text_color="#203A33",
+    body_text_color_dark="#E8E9E3",
+    body_text_color_subdued="#65736B",
+    body_text_color_subdued_dark="#AEB9B0",
+    background_fill_primary="#FFFEFA",
+    background_fill_primary_dark="#202A25",
+    background_fill_secondary="#EEEAE0",
+    background_fill_secondary_dark="#29342E",
+    border_color_primary="#D8D8CC",
+    border_color_primary_dark="#46554A",
+    border_color_accent="#557766",
+    border_color_accent_dark="#8EAD98",
+    color_accent="#245046",
+    color_accent_soft="#E5ECE5",
+    color_accent_soft_dark="#2F473B",
+    link_text_color="#245046",
+    link_text_color_dark="#B9D4C0",
+    block_background_fill="#FFFEFA",
+    block_background_fill_dark="#202A25",
+    block_border_color="#DDDCD1",
+    block_border_color_dark="#3E4A42",
+    block_label_background_fill="#E5ECE5",
+    block_label_background_fill_dark="#304239",
+    block_label_border_color="#D5E0D5",
+    block_label_border_color_dark="#455A4C",
+    block_label_text_color="#163C35",
+    block_label_text_color_dark="#D5E4D6",
+    block_title_background_fill="#E5ECE5",
+    block_title_background_fill_dark="#304239",
+    block_title_border_color="#D5E0D5",
+    block_title_border_color_dark="#455A4C",
+    block_title_text_color="#163C35",
+    block_title_text_color_dark="#D5E4D6",
+    block_radius="16px",
+    block_shadow="0 1px 3px rgba(25, 45, 35, 0.04)",
+    button_large_radius="12px",
+    button_medium_radius="11px",
+    button_small_radius="10px",
+    button_primary_background_fill="#163C35",
+    button_primary_background_fill_hover="#245046",
+    button_primary_background_fill_hover_dark="#527B68",
+    button_primary_background_fill_dark="#315B4B",
     button_primary_text_color="#FFFDF8",
-    button_secondary_background_fill="#EEE8DE",
-    button_secondary_background_fill_dark="#303931",
-    button_secondary_text_color="#594B42",
+    button_primary_text_color_dark="#F8F7F0",
+    button_secondary_background_fill="#EEEAE0",
+    button_secondary_background_fill_dark="#303C35",
+    button_secondary_background_fill_hover="#E5E0D5",
+    button_secondary_background_fill_hover_dark="#3A4A40",
+    button_secondary_text_color="#354B40",
     button_secondary_text_color_dark="#E8E2D9",
 )
 
 WORKSPACE_CSS = r"""
+:root {
+    --workspace-ink: #163C35;
+    --workspace-ink-strong: #102F2B;
+    --workspace-paper: #F5F1E8;
+    --workspace-leaf: #BACBBE;
+    --workspace-gold: #D5B57A;
+    --workspace-line: #DDDCD1;
+    --workspace-focus: #B07A25;
+}
 .gradio-container {
     width: 100% !important;
-    max-width: 1480px !important;
+    max-width: 1440px !important;
     margin: 0 auto !important;
-    padding-left: clamp(16px, 3vw, 42px) !important;
-    padding-right: clamp(16px, 3vw, 42px) !important;
+    padding: 26px clamp(16px, 3.2vw, 44px) 48px !important;
+    color: var(--body-text-color);
 }
-.workspace-hero {
-    margin: 10px 0 16px;
-    padding: 20px 24px;
+#workspace-brand-header {
+    margin: 0 0 20px;
+    padding: clamp(20px, 3vw, 34px);
     border: 1px solid var(--block-border-color);
-    border-radius: 22px;
-    background: linear-gradient(125deg, var(--block-background-fill), var(--background-fill-secondary));
+    border-radius: 26px;
+    background:
+        radial-gradient(ellipse at 95% 4%, rgba(213, 181, 122, .16), transparent 35%),
+        linear-gradient(130deg, var(--block-background-fill), var(--background-fill-secondary));
+    box-shadow: 0 8px 26px rgba(25, 45, 35, .045);
 }
-.workspace-hero h1 { margin: 0 0 8px; letter-spacing: .015em; }
-.workspace-hero p { margin: 4px 0; color: var(--body-text-color-subdued); }
-.workspace-section-title { margin: 8px 0 2px; }
-.workspace-section-title h2, .workspace-section-title h3 { margin-bottom: 3px; }
-.workspace-settings {
-    align-self: stretch;
-    padding-left: 18px;
-    border-left: 1px solid var(--block-border-color);
+#workspace-brand-header > .html-container { padding: 0; }
+#workspace-brand-header .workspace-brand { display: flex; align-items: center; gap: 18px; margin: 0 0 16px; }
+#workspace-brand-header .workspace-brand img,
+#workspace-brand-header .workspace-brand-glyph {
+    width: 72px; height: 72px; flex: 0 0 72px; border-radius: 21px;
+    box-shadow: 0 4px 12px rgba(16, 47, 43, .12);
 }
-.workspace-dropzone {
-    min-height: 250px;
-    border: 1.5px dashed var(--border-color-accent) !important;
-    border-radius: 18px !important;
+#workspace-brand-header .workspace-brand-glyph {
+    display: grid; place-items: center; background: #163C35; color: #F5F1E8; font-size: 30px;
 }
-.workspace-primary-action button {
-    min-height: 48px;
-    border-radius: 14px;
-    font-weight: 700;
+#workspace-brand-header .workspace-brand h1 {
+    margin: 2px 0 3px; color: var(--workspace-ink); font-size: clamp(27px, 3vw, 36px);
+    line-height: 1.15; letter-spacing: .12em;
 }
-.workspace-status {
-    border-left: 3px solid var(--color-accent);
-    padding-left: 14px;
+#workspace-brand-header .workspace-eyebrow {
+    color: #8A7550; font-size: 10px; font-weight: 700; letter-spacing: .18em;
 }
-.workspace-note {
-    border-left: 3px solid #897A94;
-    padding: 10px 14px;
-    border-radius: 0 12px 12px 0;
-    background: rgba(137, 122, 148, .08);
+#workspace-brand-header .workspace-tagline { margin: 0; color: var(--workspace-ink); font-size: 15px; letter-spacing: .04em; }
+#workspace-brand-header .workspace-intro {
+    max-width: 900px; margin: 4px 0; color: var(--body-text-color); font-size: 15px; line-height: 1.7;
 }
-.dark .workspace-note {
-    border-left-color: #B8A9C3;
-    background: rgba(184, 169, 195, .09);
+#workspace-brand-header .workspace-privacy {
+    max-width: 980px; margin: 10px 0 0; padding: 10px 13px; border-radius: 0 12px 12px 0;
+    border-left: 3px solid var(--workspace-gold); background: rgba(213, 181, 122, .10);
+    color: var(--body-text-color-subdued); font-size: 13px; line-height: 1.65;
 }
+.dark #workspace-brand-header .workspace-brand h1 { color: #E8E9E3; }
+.dark #workspace-brand-header .workspace-tagline { color: #C5DCCB; }
+.dark #workspace-brand-header .workspace-privacy { background: rgba(213, 181, 122, .08); }
+.workspace-shortcuts { margin: 0 0 22px; gap: 10px; }
+.workspace-shortcuts button { min-height: 48px; padding-inline: 16px; }
+.block.workspace-section-title { margin: 22px 0 9px; }
+.workspace-section-title h2, .workspace-section-title h3 { margin-bottom: 4px; line-height: 1.3; }
+.workspace-recording-panel {
+    padding: clamp(14px, 2vw, 22px); border: 1px solid var(--block-border-color);
+    border-radius: 22px; background: var(--block-background-fill);
+    box-shadow: 0 4px 16px rgba(25, 45, 35, .035);
+}
+.workspace-settings { align-self: stretch; padding-left: 18px; border-left: 1px solid var(--block-border-color); }
+.workspace-settings > .block.workspace-section-title { margin-top: 4px; }
+.workspace-dropzone { min-height: 248px; border: 1.5px dashed var(--border-color-accent) !important; border-radius: 18px !important; }
+.workspace-options { gap: 14px; margin-top: 14px; }
+.workspace-actions { gap: 12px; margin: 16px 0 4px; }
+button.workspace-primary-action, .workspace-primary-action button { min-height: 50px; border-radius: 13px; font-weight: 700; letter-spacing: .01em; }
+.block.workspace-status {
+    margin: 16px 0 22px; padding: 15px 18px; border: 1px solid var(--block-border-color);
+    border-left: 4px solid var(--color-accent); border-radius: 13px;
+    background: var(--block-background-fill); line-height: 1.65;
+}
+.workspace-status p:last-child { margin-bottom: 0; }
+.workspace-results { margin-top: 12px; }
+.workspace-results [role="tablist"], .workspace-library [role="tablist"] { gap: 6px; border-bottom: 1px solid var(--block-border-color); }
+.workspace-results [role="tab"], .workspace-library [role="tab"] { min-height: 48px; padding-inline: 15px; }
+.workspace-results [role="tab"][aria-selected="true"],
+.workspace-library [role="tab"][aria-selected="true"] {
+    color: var(--workspace-ink) !important;
+    background: var(--color-accent-soft) !important;
+    border-radius: 10px 10px 0 0;
+}
+.dark .workspace-results [role="tab"][aria-selected="true"],
+.dark .workspace-library [role="tab"][aria-selected="true"] {
+    color: #E8E9E3 !important;
+    background: #304239 !important;
+}
+.workspace-library { margin-top: 8px; }
+.workspace-library-toolbar { align-items: end; gap: 12px; }
+.block.workspace-library-overview { margin: 14px 0; padding: 14px 18px; border-radius: 14px; background: var(--background-fill-secondary); }
+.block.workspace-library-selected { padding: 13px 16px; border-radius: 13px; background: var(--background-fill-secondary); }
+.workspace-library-actions { align-items: center; gap: 8px; margin: 8px 0 14px; }
+.workspace-library-actions button { min-height: 48px; }
+.workspace-library .tabitem { padding-top: 16px; }
+.workspace-subsection { padding: 16px; border: 1px solid var(--block-border-color); border-radius: 16px; background: var(--block-background-fill); }
+.block.workspace-stage { margin-top: 16px; }
+.workspace-stage-title { color: var(--workspace-ink); font-weight: 650; }
+.dark .workspace-stage-title { color: #C5DCCB; }
+.block.workspace-note {
+    border-left: 3px solid #8A7550; padding: 10px 14px; border-radius: 0 12px 12px 0;
+    background: rgba(213, 181, 122, .10); line-height: 1.65;
+}
+.dark .block.workspace-note { border-left-color: #D5B57A; background: rgba(213, 181, 122, .08); }
 .semester-section {
-    margin: 10px 0;
-    padding: 16px 18px;
-    border: 1px solid var(--block-border-color);
-    border-radius: 18px;
-    background: var(--block-background-fill);
+    margin: 14px 0; padding: clamp(14px, 2vw, 20px); border: 1px solid var(--block-border-color);
+    border-radius: 18px; background: var(--block-background-fill);
 }
-.semester-section h3 { margin-top: 0; }
+.semester-section h3 { margin-top: 0; line-height: 1.35; }
+.semester-section .block.workspace-section-title { margin-top: 4px; }
+.semester-section .block.workspace-note { margin: 4px 0 12px; }
+.block.workspace-notice-title { margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--block-border-color); }
+.block.workspace-source-status { margin: 8px 0 14px; }
+.gradio-container button, .gradio-container a, .gradio-container input, .gradio-container textarea,
+.gradio-container select, .gradio-container [role="tab"] { transition: border-color .16s ease, box-shadow .16s ease, background-color .16s ease; }
+.gradio-container button:focus-visible, .gradio-container a:focus-visible,
+.gradio-container input:focus-visible, .gradio-container textarea:focus-visible,
+.gradio-container select:focus-visible, .gradio-container [role="tab"]:focus-visible,
+.gradio-container [tabindex]:focus-visible {
+    outline: 3px solid var(--workspace-focus) !important; outline-offset: 2px !important;
+    box-shadow: 0 0 0 2px var(--background-fill-primary) !important;
+}
+.gradio-container button:disabled { cursor: not-allowed; opacity: .62; }
+.gradio-container button { min-height: 48px; }
+.gradio-container textarea, .gradio-container input { line-height: 1.55; }
+.gradio-container details > summary { min-height: 48px; align-content: center; }
+.gradio-container .wrap { overflow-wrap: anywhere; }
 @media (max-width: 760px) {
-    .workspace-hero { padding: 16px; border-radius: 16px; }
-    .workspace-settings { padding-left: 0; border-left: 0; }
-    .workspace-dropzone { min-height: 190px; }
-    .semester-section { padding: 12px; }
+    .gradio-container { padding: 14px 14px 30px !important; }
+    #workspace-brand-header { margin-bottom: 14px; padding: 18px; border-radius: 18px; }
+    #workspace-brand-header .workspace-brand { gap: 13px; }
+    #workspace-brand-header .workspace-brand img, #workspace-brand-header .workspace-brand-glyph { width: 58px; height: 58px; flex-basis: 58px; border-radius: 16px; }
+    #workspace-brand-header .workspace-brand h1 { font-size: 27px; }
+    #workspace-brand-header .workspace-eyebrow { font-size: 9px; letter-spacing: .12em; }
+    #workspace-brand-header .workspace-intro { font-size: 14px; }
+    .workspace-shortcuts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .workspace-shortcuts button { padding-inline: 8px; font-size: 13px; }
+    .workspace-recording-panel { padding: 12px; border-radius: 16px; flex-direction: column !important; }
+    .workspace-settings { padding: 10px 0 0; border: 0; border-top: 1px solid var(--block-border-color); }
+    .workspace-settings, .workspace-recording-panel > * { width: 100% !important; min-width: 0; }
+    .workspace-dropzone { min-height: 176px; }
+    .workspace-options, .workspace-actions { flex-direction: column !important; gap: 8px; }
+    .workspace-options > *, .workspace-actions > * { width: 100% !important; min-width: 0; }
+    .block.workspace-status { padding: 12px 14px; }
+    .workspace-results [role="tablist"], .workspace-library [role="tablist"] {
+        flex-wrap: wrap !important; overflow: visible !important; gap: 6px; scrollbar-width: auto;
+    }
+    .workspace-results [role="tab"], .workspace-library [role="tab"] {
+        min-height: 48px; padding-inline: 11px; flex: 0 1 auto; white-space: normal; line-height: 1.35;
+    }
+    .workspace-library-toolbar { align-items: stretch; flex-direction: column !important; }
+    .workspace-library-toolbar > * { width: 100% !important; min-width: 0; }
+    .workspace-library-actions { flex-wrap: wrap; }
+    .semester-section { padding: 12px; border-radius: 15px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .gradio-container button, .gradio-container a, .gradio-container input, .gradio-container textarea,
+    .gradio-container select, .gradio-container [role="tab"] { transition: none !important; }
 }
 """
 
@@ -148,6 +286,23 @@ def _launch_style_kwargs() -> dict:
     if "theme" in parameters and "css" in parameters:
         return {"theme": WORKSPACE_THEME, "css": WORKSPACE_CSS}
     return {}
+
+
+def _workspace_hero_html() -> str:
+    try:
+        encoded = base64.b64encode((config.BASE_DIR / "assets" / "app_icon.png").read_bytes()).decode("ascii")
+        mark = f'<img src="data:image/png;base64,{encoded}" alt="" />'
+    except OSError:
+        mark = '<div class="workspace-brand-glyph" aria-hidden="true">聆</div>'
+    return (
+        '<header aria-labelledby="workspace-title">'
+        f'<div class="workspace-brand">{mark}<div>'
+        '<span class="workspace-eyebrow">LINGXU · PERSONAL WORKSPACE</span>'
+        '<h1 id="workspace-title">聆序</h1><p class="workspace-tagline">记录，让日常有序。</p></div></div>'
+        '<p class="workspace-intro">从录音开始，检查识别方式后归档；之后可在资料库查看纪要、逐字稿和相关文件。</p>'
+        '<p class="workspace-privacy"><strong>数据处理说明</strong>　录音在本机转写。选择网页 AI 后，请先在“资料库 → 网页总结”检查材料，再由你自行提交；工作台不会自动把内容发送给第三方。</p>'
+        '</header>'
+    )
 
 
 def _status_markdown(result: JobResult) -> str:
@@ -195,6 +350,16 @@ def prepare_material(job_id, terms, mask):
         raise gr.Error(str(exc)) from exc
 
 
+def summary_action_updates(job_id, state, material, answer, confirmed):
+    state = state if isinstance(state, dict) else {}
+    preview_matches = bool(job_id) and state.get("job") == job_id and bool(state.get("marker"))
+    can_export = preview_matches and bool((material or "").strip())
+    labels = re.findall(r"【稿件[\s:：]*([^】]*)】", answer or "")
+    labels_match = bool(labels) and all(label.strip() == state.get("marker") for label in labels)
+    can_save = preview_matches and bool((answer or "").strip()) and (labels_match or (not labels and bool(confirmed)))
+    return gr.update(interactive=can_export), gr.update(interactive=can_save)
+
+
 def export_material(job_id, state, text):
     try:
         return web_summary.export_material(_selected(job_id), state or {}, text or "")
@@ -211,7 +376,14 @@ def save_summary(job_id, state, provider, answer, confirmed, type_filter, search
     if not any(e["job_id"] == job_id for e in entries):
         entries.insert(0, _selected(job_id))
     gr.Info("总结已存入资料库。旧版本保留在 versions 文件夹，点击同步到手机可更新云端。")
-    return gr.update(choices=_entry_choices(entries), value=job_id), _library_overview(entries), *show_library_entry(job_id)
+    return (
+        gr.update(choices=_entry_choices(entries), value=job_id),
+        _library_overview(entries),
+        *show_library_entry(job_id),
+        {},
+        gr.update(interactive=False),
+        gr.update(interactive=False),
+    )
 
 
 def read_answer(path):
@@ -396,12 +568,10 @@ def process(
 
 def build_demo() -> gr.Blocks:
     initial_entries = filter_entries(rebuild_index(), "全部", "")
-    with gr.Blocks(title="本地会议与课程纪要工作台", **_blocks_style_kwargs()) as demo:
-        gr.Markdown(
-            "# 会议与课程，清楚留下来\n"
-            "先导入录音，确认识别与总结方式，再开始处理。结果会归档到本机资料库。\n\n"
-            "录音在电脑上转写。选择网页 AI 后，请先在 **资料库 → 网页总结** 中预览材料并导入答案。"
-            "工作台不会自动将内容发送给第三方 AI。",
+    with gr.Blocks(title="聆序 · 个人工作台", **_blocks_style_kwargs()) as demo:
+        gr.HTML(
+            _workspace_hero_html(),
+            elem_id="workspace-brand-header",
             elem_classes="workspace-hero",
         )
 
@@ -414,7 +584,7 @@ def build_demo() -> gr.Blocks:
             "支持常见音频和视频格式。选择文件后，检查会议/课程类型与总结方式。",
             elem_classes="workspace-section-title",
         )
-        with gr.Row(equal_height=True, elem_classes="recording-flow"):
+        with gr.Row(equal_height=True, elem_classes=["recording-flow", "workspace-recording-panel"]):
             file_input = gr.File(
                 label="选择会议或课程录音 / 视频",
                 file_types=AUDIO_VIDEO_TYPES,
@@ -449,7 +619,7 @@ def build_demo() -> gr.Blocks:
             "### 02 · 补充识别线索（可选）",
             elem_classes="workspace-section-title",
         )
-        with gr.Row(elem_classes="workspace-options"):
+        with gr.Row(elem_classes=["workspace-options", "workspace-subsection"]):
             hotwords_input = gr.Textbox(
                 label="识别热词",
                 value=config.ASR_HOTWORDS,
@@ -470,7 +640,7 @@ def build_demo() -> gr.Blocks:
 
         status_output = gr.Markdown("上传录音后即可开始。处理状态与结果会显示在这里。", elem_classes="workspace-status")
 
-        with gr.Tabs(elem_classes="workspace-results") as main_tabs:
+        with gr.Tabs(elem_id="workspace-results", elem_classes="workspace-results", overflow_behavior="wrap") as main_tabs:
             with gr.Tab("纪要 / 笔记"):
                 minutes_output = gr.Markdown()
             with gr.Tab("逐字稿"):
@@ -481,8 +651,8 @@ def build_demo() -> gr.Blocks:
                 )
             with gr.Tab("下载文件"):
                 files_output = gr.File(label="输出文件", file_count="multiple")
-            with gr.Tab("资料库", id="library"):
-                with gr.Row():
+            with gr.Tab("资料库", id="library", elem_classes="workspace-library"):
+                with gr.Row(elem_classes="workspace-library-toolbar"):
                     type_filter = gr.Dropdown(
                         label="筛选类型",
                         choices=["全部", "会议", "课程"],
@@ -492,42 +662,43 @@ def build_demo() -> gr.Blocks:
                     search_input = gr.Textbox(
                         label="搜索",
                         placeholder="主题、摘要、来源或标签",
+                        info="输入后按 Enter 搜索，清空后按 Enter 显示全部。",
                         scale=2,
                     )
                     refresh_button = gr.Button("刷新", scale=1)
-                library_overview = gr.Markdown(_library_overview(initial_entries))
+                library_overview = gr.Markdown(_library_overview(initial_entries), elem_classes="workspace-library-overview")
                 library_select = gr.Dropdown(
                     label="选择记录",
                     choices=_entry_choices(initial_entries),
                     value=None,
                     filterable=True,
                 )
-                with gr.Row():
-                    open_button = gr.Button("打开所在文件夹", size="sm")
-                    sync_button = gr.Button("同步到手机", size="sm")
-                    library_status = gr.Markdown("选择一条记录可预览内容。")
-                with gr.Tabs() as library_tabs:
+                with gr.Row(elem_classes="workspace-library-actions"):
+                    open_button = gr.Button("打开所在文件夹", size="sm", interactive=False)
+                    sync_button = gr.Button("同步到手机", size="sm", interactive=False)
+                    library_status = gr.Markdown("选择一条记录可预览内容。", elem_classes="workspace-library-selected")
+                with gr.Tabs(elem_classes="workspace-library", overflow_behavior="wrap") as library_tabs:
                     with gr.Tab("网页总结", id="web"):
                         state = gr.State({})
-                        gr.Markdown("**1 · 准备逐字稿**　可手动替换姓名或内部词汇。请核对预览，只提交允许外发的文字。")
+                        gr.Markdown("#### 1 · 准备并检查材料\n可替换姓名或内部词汇。确认预览后，只复制你允许外发的文字。", elem_classes="workspace-stage-title")
                         terms = gr.Textbox(label="需要替换的词语", placeholder="用逗号分隔，例如姓名、学号、项目名称",
                                            info="修改替换词或隐藏选项会清空材料预览，请重新生成并核对。")
                         mask = gr.Checkbox(value=True, label="尝试隐藏手机号、邮箱和身份证号")
-                        prepare_button = gr.Button("生成提示词与材料预览", variant="primary")
-                        prompt = gr.Textbox(label="提示词", lines=4, buttons=["copy"], interactive=False)
-                        material = gr.Textbox(label="提交前可继续编辑", lines=8, max_lines=16, buttons=["copy"], interactive=True)
-                        export_button = gr.Button("将上方材料另存为 TXT")
+                        prepare_button = gr.Button("生成并预览材料", variant="primary", interactive=False, elem_classes="workspace-primary-action")
+                        prompt = gr.Textbox(label="给网页 AI 的提示词", lines=4, buttons=["copy"], interactive=False)
+                        material = gr.Textbox(label="材料预览 · 可继续编辑", lines=8, max_lines=16, buttons=["copy"], interactive=True)
+                        export_button = gr.Button("另存材料为 TXT", interactive=False)
                         exported = gr.File(label="供网页上传的文字材料", interactive=False)
-                        gr.Markdown("**2 · 在网页提交**　请自行粘贴提示词与材料，或上传 TXT。工作台只打开主页。")
+                        gr.Markdown("#### 2 · 自行提交\n复制提示词与材料到你选择的网页 AI，或上传导出的 TXT。工作台只打开服务主页。", elem_classes=["workspace-stage-title", "workspace-stage"])
                         with gr.Row():
                             provider = gr.Dropdown(choices=list(web_summary.PROVIDERS), value="Kimi", label="答案来源")
-                            open_provider = gr.Button("用默认浏览器打开")
+                            open_provider = gr.Button("打开网页 AI 主页", variant="secondary")
                         browser_status = gr.Markdown()
-                        gr.Markdown("**3 · 保存答案**　核对引文、负责人和期限后保存。历史版本在本条记录的 versions 目录。")
+                        gr.Markdown("#### 3 · 核对并保存答案\n确认引文、负责人和期限后保存。历史版本会保留在本条记录的 versions 目录。", elem_classes=["workspace-stage-title", "workspace-stage"])
                         answer_file = gr.File(label="可选，读取答案文件", file_types=[".md", ".txt"], type="filepath")
                         answer = gr.Textbox(label="粘贴或编辑网页回答", lines=8, max_lines=20, interactive=True)
                         confirm = gr.Checkbox(value=False, label="答案没有稿件编号，我已人工确认与当前记录匹配")
-                        save_button = gr.Button("保存到当前记录", variant="primary")
+                        save_button = gr.Button("保存答案到当前记录", variant="primary", interactive=False, elem_classes="workspace-primary-action")
                     with gr.Tab("纪要 / 笔记"):
                         library_minutes = gr.Markdown()
                     with gr.Tab("逐字稿"):
@@ -545,7 +716,7 @@ def build_demo() -> gr.Blocks:
                     explorer_preview = gr.Markdown()
             from . import semester_ui
             semester_ui.mount(launch_provider)
-            with gr.Tab("环境自检"):
+            with gr.Tab("环境自检", id="environment"):
                 env_output = gr.Markdown()
 
         run_button.click(
@@ -570,26 +741,80 @@ def build_demo() -> gr.Blocks:
                 library_files,
             ],
         )
-        check_button.click(run_checks, inputs=None, outputs=env_output)
+        # Tabs are containers, so Gradio's scroll_to_output does not consistently
+        # reveal them. Scroll to their visible navigation after selecting a tab.
+        reveal_results = """async () => {
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const target = document.getElementById('workspace-results');
+            target?.scrollIntoView({block: 'start', behavior: 'instant'});
+        }"""
+        check_button.click(
+            lambda: gr.update(selected="environment"), None, main_tabs,
+        ).then(None, js=reveal_results).then(run_checks, inputs=None, outputs=env_output)
         open_summary.click(
             lambda: (gr.update(selected="library"), gr.update(selected="web")),
-            None, [main_tabs, library_tabs], scroll_to_output=True,
-        )
-        open_term.click(lambda: gr.update(selected="semester"), None, main_tabs, scroll_to_output=True)
+            None, [main_tabs, library_tabs],
+        ).then(None, js=reveal_results)
+        open_term.click(
+            lambda: gr.update(selected="semester"), None, main_tabs,
+        ).then(None, js=reveal_results)
         open_provider.click(launch_provider, provider, browser_status)
-        prepare_button.click(prepare_material, [library_select, terms, mask], [state, prompt, material, exported, answer, confirm])
+        prepare_event = prepare_button.click(
+            prepare_material, [library_select, terms, mask], [state, prompt, material, exported, answer, confirm]
+        )
+        prepare_event.then(
+            summary_action_updates,
+            [library_select, state, material, answer, confirm],
+            [export_button, save_button],
+            queue=False,
+        )
+
+        def invalidate_preview():
+            return {}, "", "", None, "", False, None, gr.update(interactive=False), gr.update(interactive=False)
+
         for setting in (terms, mask):
-            setting.input(lambda: ({}, "", "", None, False), None, [state, prompt, material, exported, confirm], queue=False)
-        material.input(lambda: None, None, exported, queue=False)
+            setting.input(
+                invalidate_preview,
+                None,
+                [state, prompt, material, exported, answer, confirm, answer_file, export_button, save_button],
+                queue=False,
+            )
+        material.input(lambda: None, None, exported, queue=False).then(
+            summary_action_updates,
+            [library_select, state, material, answer, confirm],
+            [export_button, save_button],
+            queue=False,
+        )
         export_button.click(export_material, [library_select, state, material], exported)
-        answer_file.upload(read_answer, answer_file, answer)
+        answer_file.upload(read_answer, answer_file, answer).then(
+            summary_action_updates,
+            [library_select, state, material, answer, confirm],
+            [export_button, save_button],
+            queue=False,
+        )
         save_button.click(
             save_summary, [library_select, state, provider, answer, confirm, type_filter, search_input],
-            [library_select, library_overview, library_minutes, library_transcript, library_files, library_status],
+            [library_select, library_overview, library_minutes, library_transcript, library_files, library_status, state, export_button, save_button],
         )
         library_select.change(
-            lambda: ({}, "", "", None, "", False, None, "", True), None,
-            [state, prompt, material, exported, answer, confirm, answer_file, terms, mask],
+            lambda: ({}, "", "", None, "", False, None, "", True, gr.update(interactive=False), gr.update(interactive=False)), None,
+            [state, prompt, material, exported, answer, confirm, answer_file, terms, mask, export_button, save_button],
+        )
+        library_select.change(
+            lambda job_id: tuple(gr.update(interactive=bool(job_id)) for _ in range(3)),
+            library_select, [open_button, sync_button, prepare_button], queue=False,
+        )
+        answer.input(
+            summary_action_updates,
+            [library_select, state, material, answer, confirm],
+            [export_button, save_button],
+            queue=False,
+        )
+        confirm.change(
+            summary_action_updates,
+            [library_select, state, material, answer, confirm],
+            [export_button, save_button],
+            queue=False,
         )
 
         refresh_button.click(

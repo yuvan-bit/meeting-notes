@@ -1,0 +1,4 @@
+Implement P4 missing publication trigger. Own organization.py, routers/personal_semesters.py, relevant tests. Do not edit processing.py.
+1. Respect explicit upload content_type meeting/course as a user choice, with existing locked classification first. Meeting must not be overwritten to auto by weak transcript. Explicit course may preserve type but must not invent lesson references. Auto fixtures must explicitly upload auto.
+2. On successful full semester publication enqueue durable owner-scoped reclassification; process bounded batches outside HTTP transaction with recording/note version fences, preserved manual locks. Reuse dispatcher if reasonable (main can integrate dispatcher). Publication changes must re-evaluate existing unlocked notes, removal/collision must demote. Add regressions for owner isolation and lock.
+If queue integration would conflict, implement worker function and table initialized in init_organization and tell main exact hook needed.

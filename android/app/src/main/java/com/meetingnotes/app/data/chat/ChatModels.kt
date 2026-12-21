@@ -17,6 +17,16 @@ data class ChatSourceItem(
 @Serializable
 data class ChatSourceList(val items: List<ChatSourceItem> = emptyList())
 
+/** Private on-device cache envelope. A source ID is trusted only with its persisted snapshot time. */
+@Serializable
+internal data class ChatSourceCache(
+    val items: List<ChatSourceItem> = emptyList(),
+    @SerialName("remote_synced_at_ms") val remoteSyncedAtMs: Long = 0L,
+)
+
+internal fun isRemoteSourceSnapshotFresh(syncedAtMs: Long, nowMs: Long, maxAgeMs: Long): Boolean =
+    syncedAtMs > 0L && nowMs >= syncedAtMs && nowMs - syncedAtMs <= maxAgeMs
+
 @Serializable
 data class ChatSourceCreate(
     val provider: String = "android_notifications",
@@ -91,6 +101,12 @@ data class CapturedMessage(
     @SerialName("possibly_truncated") val possiblyTruncated: Boolean = false,
     @SerialName("content_hash") val contentHash: String = "",
     @SerialName("package_name") val packageName: String = "",
+    /** Server-issued source identity resolved by the explicit notification whitelist. */
+    @SerialName("stable_source_id") val stableSourceId: String? = null,
+    /** Local OCR evidence; the original image and these fields are not uploaded in chat batches. */
+    val ocrRows: List<String> = emptyList(),
+    val ocrConfidence: Double? = null,
+    val userConfirmedTime: Boolean = false,
 )
 
 @Serializable

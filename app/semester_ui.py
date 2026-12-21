@@ -87,7 +87,7 @@ def mount(open_provider):
             gr.Markdown('先检查首末周、单双周和每次上课日期，再确认导出。原始课表不会因预览自动替换。', elem_classes='workspace-note')
             scan = gr.Button('展开学期并检查冲突', variant='primary')
             result = gr.Textbox(label='逐次课次核对', lines=5, max_lines=12, interactive=False)
-            save = gr.Button('确认课表并导出手机 JSON 与日历 ICS', variant='primary')
+            save = gr.Button('确认课表并导出手机 JSON 与日历 ICS', variant='primary', interactive=False)
             gr.Markdown('JSON 用于应用内查看。ICS 可导入系统日历并含课前 15 分钟提醒，请避免重复导入。', elem_classes='workspace-note')
             files = gr.File(
                 label='导出文件',
@@ -97,22 +97,25 @@ def mount(open_provider):
 
         gr.Markdown(
             '''### 多通知交叉核对
-可同时使用微信、企微、手动补录与课表。先删除无关信息，再生成核对材料。''',
-            elem_classes='workspace-section-title',
+可同时使用微信、企微、手动补录与课表。先检查来源、删去无关内容，再生成材料供你自行核对。''',
+            elem_classes=['workspace-section-title', 'workspace-notice-title'],
         )
         with gr.Row():
-            hours = gr.Dropdown([1, 3, 6, 12, 24], value=6, label='手机已上传通知 · 最近几小时')
+            hours = gr.Dropdown(
+                [1, 3, 6, 12, 24], value=6,
+                label='手机通知范围', info='读取已配对手机最近几小时内上传的通知。',
+            )
             read = gr.Button('追加已配对手机的通知', variant='secondary')
-        status = gr.Textbox(label='读取情况', interactive=False)
+        status = gr.Textbox(label='读取情况', interactive=False, elem_classes='workspace-source-status')
         with gr.Accordion('可选 · 电脑微信独立窗口补采（实验）', open=False):
             gr.Markdown('请在 Windows 微信单独打开目标聊天，保持窗口可见。点击启动后会读取已有和随后显示的文字，每约 4 秒一次，限 30 分钟、200 条。页面休眠、刷屏、图片和语音可能漏收。仅在本机核对，不会自动发给 AI 或推送手机。')
             names = gr.Textbox(label='按顺序填写独立窗口的完整标题，一行一个，最多 5 个', lines=2)
             watch = gr.State(None, time_to_live=1800)
             timer = gr.Timer(4, active=False)
             with gr.Row():
-                begin = gr.Button('启动窗口补采')
+                begin = gr.Button('启动窗口补采', variant='secondary')
                 take = gr.Button('用本次缓存替换下方补采文字')
-                end = gr.Button('停止并清空补采')
+                end = gr.Button('停止并清空补采', variant='stop')
             activity = gr.Textbox(label='窗口状态', interactive=False)
             desktop = gr.Textbox(label='参与核对的电脑微信文字，按窗口编号区分。请核实发言人和原始时间', lines=4, interactive=True)
         with gr.Accordion('可选 · 企微智能机器人独立接收', open=False):
@@ -121,26 +124,35 @@ def mount(open_provider):
                 start = gr.Button('启动接收')
                 check = gr.Button('查看状态')
                 append = gr.Button('刷新待核对文字')
-                stop = gr.Button('停止并清空接收缓存')
+                stop = gr.Button('停止并清空接收缓存', variant='stop')
             bot = gr.Textbox(label='本机机器人', interactive=False)
             messages = gr.Textbox(label='一并参与核对的企微文字，可删除无关内容', interactive=True, lines=3)
         notices = gr.Textbox(label='每行一条，建议保留日期、时间、群名、发言人和原文', lines=6, interactive=True)
         terms = gr.Textbox(label='额外替换的人名、群名、地点或学号，用逗号分隔')
         include = gr.Checkbox(label='附上本次已核对的整学期课表，包含日期与地点', value=False)
-        generate = gr.Button('生成网页 AI 核对材料', variant='primary')
+        generate = gr.Button('生成网页 AI 核对材料', variant='primary', elem_classes='workspace-primary-action')
         prompt = gr.Textbox(label='仅复制可外发的内容，自动替换可能遗漏隐私，修改上方内容可重新生成', lines=6, buttons=['copy'], interactive=False)
         with gr.Row():
             provider = gr.Dropdown(list(PROVIDERS), value='Kimi', label='网页 AI')
             launch = gr.Button('仅打开主页')
-        opened = gr.Textbox(label='打开结果', interactive=False)
+        opened = gr.Markdown(label='打开结果')
         answer = gr.Textbox(label='粘贴回答，保留首行批次及全部引用', lines=5, interactive=True)
         validate = gr.Button('检查漏项并与本机原文对照')
         report = gr.Textbox(label='本机核对结果 · 不自动修改任务或课表', interactive=False, lines=7)
-        clear = gr.Button('清空本页通知和核对结果')
+        gr.Markdown('清空会移除本页手动通知、企微消息、替换词、回答和核对结果，并停止微信/企微补采；此操作无法撤销。')
+        confirm_clear = gr.Checkbox(label='我确认清空本页内容并停止补采', value=False)
+        clear = gr.Button('清空本页内容', variant='stop', interactive=False)
         file.upload(guard(semester_files.read_table), file, table)
         example.click(lambda: ('2026-09-07', 18, SAMPLE, ''), None, inputs)
         fetch.click(guard(flow.fetch_term), [first, weeks, snapshots], [snapshots, table, diff], api_visibility='private')
-        scan.click(guard(flow.preview), inputs, [digest, result, files])
+        scan.click(
+            lambda: gr.update(interactive=False), None, save, queue=False,
+        ).then(
+            guard(flow.preview), inputs, [digest, result, files],
+        ).success(
+            lambda preview_digest: gr.update(interactive=bool(preview_digest)),
+            digest, save, queue=False,
+        )
         save.click(guard(flow.export), [*inputs, digest], files)
         read.click(guard(review_flow.recent), [hours, notices], [notices, status], api_visibility='private')
         start.click(wecom_inbox.start, None, bot, api_visibility='private')
@@ -171,10 +183,38 @@ def mount(open_provider):
         launch.click(open_provider, provider, opened)
         validate.click(guard(review_flow.validate), [answer, *sources], report)
         answer.input(lambda: '', None, report, queue=False)
-        clear.click(lambda: ('',)*7 + stop_capture()[:3] + (gr.update(value='', interactive=True), ''), None,
-                    [notices, messages, terms, prompt, answer, report, status, *controls, desktop], **opts)
+        confirm_clear.change(
+            lambda confirmed: gr.update(interactive=bool(confirmed)),
+            confirm_clear, clear, queue=False,
+        )
+
+        def clear_page(confirmed):
+            if not confirmed:
+                return tuple(gr.skip() for _ in range(15))
+            bot_status = wecom_inbox.stop()
+            stopped = stop_capture()
+            return (
+                '', '', '', '', '', '',
+                '本页内容已清空；微信补采已停止。企微停止结果见右侧状态。',
+                bot_status,
+                *stopped,
+                False,
+                gr.update(interactive=False),
+            )
+
+        clear.click(
+            clear_page,
+            confirm_clear,
+            [notices, messages, terms, prompt, answer, report, status, bot, *controls, desktop, confirm_clear, clear],
+            **opts,
+        )
         for field in inputs:
-            field.change(lambda: ('', '', None), None, [digest, result, files], queue=False)
+            field.change(
+                lambda: ('', '', None, gr.update(interactive=False)),
+                None,
+                [digest, result, files, save],
+                queue=False,
+            )
         for field in sources:
             if field is digest:
                 continue

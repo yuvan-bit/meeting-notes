@@ -1,8 +1,25 @@
 package com.meetingnotes.app.ui
 
+import com.meetingnotes.app.ui.theme.AdaptiveShape
+import com.meetingnotes.app.ui.theme.LocalCutawayUi
+import com.meetingnotes.app.ui.cutaway.CutawayCaption
+import com.meetingnotes.app.ui.cutaway.CutawayRule
+import com.meetingnotes.app.ui.cutaway.CutawaySpectrum
+
 import android.content.Context
 import android.content.Intent
 import android.widget.TextView
+import android.text.Spannable
+import android.text.TextPaint
+import android.text.style.BackgroundColorSpan
+import android.text.style.ClickableSpan
+import android.os.SystemClock
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,8 +28,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,9 +70,13 @@ import androidx.core.content.FileProvider
 import com.meetingnotes.app.MeetingApp
 import com.meetingnotes.app.data.NoteDetail
 import com.meetingnotes.app.data.NoteFile
+import com.meetingnotes.app.data.NoteHighlight
+import com.meetingnotes.app.data.findNoteQuotePositions
+import com.meetingnotes.app.data.noteUtf16Offset
 import com.meetingnotes.app.util.formatBytes
 import com.meetingnotes.app.util.formatIsoDate
 import com.meetingnotes.app.util.formatSeconds
+import com.meetingnotes.app.util.typeLabel
 import io.noties.markwon.Markwon
 import io.noties.markwon.ext.tables.TablePlugin
 import kotlinx.coroutines.launch
@@ -65,6 +88,7 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
     val context = LocalContext.current
     val container = (context.applicationContext as MeetingApp).container
     val scope = rememberCoroutineScope()
+    val cutaway = LocalCutawayUi.current
     val snackbarHostState = remember { SnackbarHostState() }
 
     val cached = remember(jobId) { container.noteCache.loadDetail(jobId) }
@@ -74,6 +98,10 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
     var stale by remember(jobId) { mutableStateOf(false) }
     var reloadKey by remember { mutableStateOf(0) }
     var downloading by remember { mutableStateOf<String?>(null) }
+    var selectedKnowledgeQuote by remember(jobId) { mutableStateOf("") }
+    var selectedKnowledgeHighlightId by remember(jobId) { mutableStateOf("") }
+    var knowledgeHighlights by remember(jobId) { mutableStateOf<List<NoteHighlight>>(emptyList()) }
+    val knowledgeColor = MaterialTheme.colorScheme.tertiaryContainer.toArgb()
 
     LaunchedEffect(jobId, reloadKey) {
         if (detail == null) loading = true
@@ -126,21 +154,31 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier
+                    .widthIn(max = 840.dp)
                     .fillMaxWidth()
+                    .align(Alignment.CenterHorizontally)
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                 }
-                Text(
-                    "阅读记录",
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                if (detail != null) TextButton(onClick = { reloadKey++ }) { Text("刷新") }
+                if (cutaway) {
+                    CutawayCaption("PLATE 02 / NOTE", Modifier.weight(1f))
+                    if (detail != null) TextButton(onClick = { reloadKey++ }) { Text("重读") }
+                } else {
+                    Text(
+                        detail?.let { note -> note.topic.ifBlank { note.title.ifBlank { "笔记详情" } } } ?: "笔记详情",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                    if (detail != null) TextButton(onClick = { reloadKey++ }) { Text("刷新") }
+                }
             }
+            if (cutaway) CutawayRule(Modifier.widthIn(max = 840.dp).fillMaxWidth().align(Alignment.CenterHorizontally))
 
             when {
                 loading -> Box(
@@ -152,18 +190,34 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
 
                 error != null -> Column(
                     modifier = Modifier
+                        .widthIn(max = 840.dp)
                         .fillMaxSize()
+                        .align(Alignment.CenterHorizontally)
                         .padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Text(
-                        error.orEmpty(),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                    if (cutaway) {
+                        CutawayCaption("SPECIMEN / READ ERROR", color = MaterialTheme.colorScheme.error)
+                        Text(
+                            error.orEmpty(),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    } else Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = AdaptiveShape(RoundedCornerShape(18.dp)),
+                    ) {
+                        Text(
+                            error.orEmpty(),
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
                     Spacer(Modifier.size(8.dp))
-                    TextButton(onClick = { reloadKey += 1 }) { Text("重试") }
+                    TextButton(onClick = { reloadKey += 1 }) { Text(if (cutaway) "重新读取" else "重试") }
                 }
 
                 detail != null -> {
@@ -175,56 +229,107 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
                     }
                     val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
                     LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .widthIn(max = 840.dp)
+                            .fillMaxWidth()
+                            .fillMaxHeight()
+                            .align(Alignment.CenterHorizontally),
                         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 36.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         item {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                shape = RoundedCornerShape(24.dp),
-                            ) {
+                            if (cutaway) {
                                 Column(
-                                    modifier = Modifier.fillMaxWidth().padding(20.dp),
-                                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(11.dp),
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        TypeBadge(note.contentType)
+                                        CutawayCaption("FIG. 02  /  ${typeLabel(note.contentType)}")
                                         if (note.summaryStatus != "ready") {
-                                            Spacer(Modifier.size(8.dp))
                                             Text(
+                                                " · " +
                                                 if (note.summaryStatus == "pending") "待整理" else "仅转写",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
                                         Spacer(Modifier.weight(1f))
                                         Text(
                                             formatIsoDate(note.createdAt),
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                     Text(
                                         note.topic.ifBlank { note.title.ifBlank { "未命名" } },
-                                        style = MaterialTheme.typography.headlineMedium,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        style = MaterialTheme.typography.headlineLarge,
+                                        color = MaterialTheme.colorScheme.onBackground,
                                     )
+                                    CutawaySpectrum(Modifier.padding(top = 2.dp, bottom = 3.dp))
                                     val duration = formatSeconds(note.durationS)
                                     if (duration.isNotBlank()) {
                                         Text(
                                             duration,
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                     if (note.summary.isNotBlank()) {
-                                        HorizontalDivider(color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.18f))
+                                        CutawayRule()
                                         Text(
                                             note.summary,
                                             style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                }
+                            } else {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    shape = AdaptiveShape(RoundedCornerShape(24.dp)),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(20.dp),
+                                        verticalArrangement = Arrangement.spacedBy(9.dp),
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            TypeBadge(note.contentType)
+                                            if (note.summaryStatus != "ready") {
+                                                Spacer(Modifier.size(8.dp))
+                                                Text(
+                                                    if (note.summaryStatus == "pending") "待整理" else "仅转写",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                )
+                                            }
+                                            Spacer(Modifier.weight(1f))
+                                            Text(
+                                                formatIsoDate(note.createdAt),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                                            )
+                                        }
+                                        Text(
+                                            note.topic.ifBlank { note.title.ifBlank { "未命名" } },
+                                            style = MaterialTheme.typography.headlineMedium,
                                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                                         )
+                                        val duration = formatSeconds(note.durationS)
+                                        if (duration.isNotBlank()) {
+                                            Text(
+                                                duration,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                                            )
+                                        }
+                                        if (note.summary.isNotBlank()) {
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.18f))
+                                            Text(
+                                                note.summary,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -237,7 +342,7 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        "网络较慢，当前显示上次缓存",
+                                        if (cutaway) "缓存副本 · 网络未更新" else "网络较慢，当前显示上次缓存",
                                         modifier = Modifier.weight(1f),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -247,12 +352,16 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
                             }
                         }
 
+                        if (cutaway) {
+                            item { CutawayCaption("01 / TRANSCRIPT") }
+                        }
+
                         item {
                             Card(
                                 colors = CardDefaults.cardColors(
                                     containerColor = MaterialTheme.colorScheme.surface
                                 ),
-                                shape = RoundedCornerShape(22.dp),
+                                shape = AdaptiveShape(RoundedCornerShape(22.dp)),
                                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                             ) {
                                 if (note.minutesMarkdown.isBlank()) {
@@ -274,22 +383,52 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
                                                 setLineSpacing(4f, 1f)
                                                 setTextColor(textColor)
                                                 markwon.setMarkdown(this, note.minutesMarkdown)
+                                                installKnowledgeSelection(
+                                                    this,
+                                                    onSelect = { selectedKnowledgeQuote = it },
+                                                    onHighlightTap = { selectedKnowledgeHighlightId = it },
+                                                )
+                                                applyKnowledgeHighlights(this, markwon, note.minutesMarkdown, knowledgeHighlights, knowledgeColor)
                                             }
                                         },
                                         update = { view ->
                                             view.setTextColor(textColor)
                                             markwon.setMarkdown(view, note.minutesMarkdown)
+                                            installKnowledgeSelection(
+                                                view,
+                                                onSelect = { selectedKnowledgeQuote = it },
+                                                onHighlightTap = { selectedKnowledgeHighlightId = it },
+                                            )
+                                            applyKnowledgeHighlights(view, markwon, note.minutesMarkdown, knowledgeHighlights, knowledgeColor)
                                         },
                                     )
                                 }
                             }
                         }
 
+                        item {
+                            NoteKnowledgePanel(note, selectedQuote = selectedKnowledgeQuote,
+                                onSelectionConsumed = { selectedKnowledgeQuote = "" },
+                                tappedHighlightId = selectedKnowledgeHighlightId,
+                                onTappedHighlightConsumed = { selectedKnowledgeHighlightId = "" },
+                                onHighlightsChanged = { knowledgeHighlights = it })
+                        }
+
+                        if (note.recordingId.isNotBlank()) {
+                            item {
+                                RecordingTaskBackfillCard(
+                                    recordingId = note.recordingId,
+                                    api = container.api,
+                                    snackbarHostState = snackbarHostState,
+                                )
+                            }
+                        }
+
                         if (note.files.isNotEmpty()) {
                             item {
                                 Text(
-                                    "资料附件",
-                                    style = MaterialTheme.typography.headlineSmall,
+                                    if (cutaway) "03 / 资料附件" else "资料附件",
+                                    style = if (cutaway) MaterialTheme.typography.titleSmall else MaterialTheme.typography.headlineSmall,
                                     modifier = Modifier.padding(top = 4.dp),
                                 )
                             }
@@ -298,7 +437,7 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
                                     colors = CardDefaults.cardColors(
                                         containerColor = MaterialTheme.colorScheme.surface
                                     ),
-                                    shape = RoundedCornerShape(18.dp),
+                                    shape = AdaptiveShape(RoundedCornerShape(18.dp)),
                                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                                 ) {
                                     Column {
@@ -319,13 +458,20 @@ fun NoteDetailScreen(jobId: String, onBack: () -> Unit) {
 
                         item {
                             Text(
-                                "音频由服务器保留最近 30 天或 5GB；纪要、转写和元数据永久保存。",
+                                "资料保留时间和音频容量以服务器当前设置为准。重要内容请及时下载另存。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(top = 8.dp),
                             )
                         }
                     }
+                }
+
+                else -> Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("没有可显示的笔记", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -401,4 +547,120 @@ private fun shareFile(context: Context, file: File) {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
     }
+}
+
+private fun installKnowledgeSelection(
+    view: TextView,
+    onSelect: (String) -> Unit,
+    onHighlightTap: (String) -> Unit,
+) {
+    val actionId = 0x6e07
+    view.customSelectionActionModeCallback = object : ActionMode.Callback {
+        override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean = true
+        override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
+            if (menu.findItem(actionId) == null) menu.add(0, actionId, 10, "添加知识点")
+            return true
+        }
+        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+            if (item.itemId != actionId) return false
+            val start = minOf(view.selectionStart, view.selectionEnd)
+            val end = maxOf(view.selectionStart, view.selectionEnd)
+            if (start >= 0 && end > start && end <= view.text.length) onSelect(view.text.subSequence(start, end).toString())
+            mode.finish()
+            return true
+        }
+        override fun onDestroyActionMode(mode: ActionMode) = Unit
+    }
+
+    var pressedSpan: KnowledgeHighlightClickSpan? = null
+    var downX = 0f
+    var downY = 0f
+    var downAt = 0L
+    val touchSlop = ViewConfiguration.get(view.context).scaledTouchSlop
+    view.setOnTouchListener { _, event ->
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                downY = event.y
+                downAt = event.eventTime
+                pressedSpan = textOffsetAt(view, event.x, event.y)?.let { offset ->
+                    val text = view.text as? Spannable ?: return@let null
+                    text.getSpans(0, text.length, KnowledgeHighlightClickSpan::class.java)
+                        .firstOrNull { offset >= text.getSpanStart(it) && offset < text.getSpanEnd(it) }
+                }
+                false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (kotlin.math.abs(event.x - downX) > touchSlop || kotlin.math.abs(event.y - downY) > touchSlop) {
+                    pressedSpan = null
+                }
+                false
+            }
+            MotionEvent.ACTION_UP -> {
+                val candidate = pressedSpan
+                pressedSpan = null
+                val shortTap = event.eventTime - downAt < ViewConfiguration.getLongPressTimeout()
+                val withinSlop = kotlin.math.abs(event.x - downX) <= touchSlop && kotlin.math.abs(event.y - downY) <= touchSlop
+                if (candidate != null && shortTap && withinSlop) {
+                    val text = view.text as? Spannable
+                    val start = text?.getSpanStart(candidate) ?: -1
+                    val end = text?.getSpanEnd(candidate) ?: -1
+                    val offset = textOffsetAt(view, event.x, event.y)
+                    if (start >= 0 && offset != null && offset in start until end) {
+                        onHighlightTap(candidate.highlightId)
+                        true
+                    } else false
+                } else false
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                pressedSpan = null
+                false
+            }
+            else -> false
+        }
+    }
+}
+
+private class KnowledgeHighlightClickSpan(val highlightId: String) : ClickableSpan() {
+    override fun onClick(widget: View) = Unit
+    override fun updateDrawState(ds: TextPaint) { ds.isUnderlineText = false }
+}
+
+private fun textOffsetAt(view: TextView, x: Float, y: Float): Int? {
+    val layout = view.layout ?: return null
+    if (layout.lineCount == 0) return null
+    val lineY = (y - view.totalPaddingTop + view.scrollY).toInt().coerceIn(0, layout.height.coerceAtLeast(1) - 1)
+    val line = layout.getLineForVertical(lineY)
+    val lineX = x - view.totalPaddingLeft + view.scrollX
+    return layout.getOffsetForHorizontal(line, lineX).coerceIn(0, view.text.length)
+}
+
+private fun applyKnowledgeHighlights(view: TextView, markwon: Markwon, raw: String, highlights: List<NoteHighlight>, color: Int) {
+    val displayed = view.text as? Spannable ?: return
+    highlights.filter { !it.deleted && !it.stale }.forEach { highlight ->
+        val shownQuote = markwon.toMarkdown(highlight.quote).toString().trim()
+        if (shownQuote.isBlank()) return@forEach
+        val range = mapKnowledgeHighlightRange(raw, displayed.toString(), highlight, shownQuote) ?: return@forEach
+        displayed.setSpan(BackgroundColorSpan(color), range.first, range.second, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        displayed.setSpan(KnowledgeHighlightClickSpan(highlight.highlightId), range.first, range.second, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+}
+
+internal fun mapKnowledgeHighlightRange(
+    raw: String,
+    displayed: String,
+    highlight: NoteHighlight,
+    shownQuote: String,
+): Pair<Int, Int>? {
+    if (shownQuote.isBlank()) return null
+    val rawStart = noteUtf16Offset(raw, highlight.start)
+    val rawEnd = noteUtf16Offset(raw, highlight.end)
+    if (rawStart >= rawEnd || raw.substring(rawStart, rawEnd) != highlight.quote) return null
+    val rawOccurrences = findNoteQuotePositions(raw, highlight.quote, limit = Int.MAX_VALUE)
+    val shownOccurrences = findNoteQuotePositions(displayed, shownQuote, limit = Int.MAX_VALUE)
+    val occurrence = rawOccurrences.indexOf(rawStart)
+    // Markdown can alter occurrence counts; do not bind an ambiguous visible span to a knowledge point.
+    if (occurrence < 0 || rawOccurrences.size != shownOccurrences.size) return null
+    val start = shownOccurrences[occurrence]
+    return start to (start + shownQuote.length)
 }

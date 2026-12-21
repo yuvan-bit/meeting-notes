@@ -11,14 +11,27 @@ import java.io.File
 class RecordingStore(context: Context) {
 
     private val file = File(context.filesDir, "recordings.json")
+    private val atomic = android.util.AtomicFile(file)
+    private val active = android.util.AtomicFile(File(context.filesDir, "active_recording.json"))
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
     private val _items = MutableStateFlow(load())
     val items: StateFlow<List<LocalRecording>> = _items.asStateFlow()
 
     @Synchronized
     fun add(recording: LocalRecording) {
-        _items.value = listOf(recording) + _items.value.filterNot { it.id == recording.id }
-        persist()
+        val next = listOf(recording) + _items.value.filterNot { it.id == recording.id }
+        writeItems(next)
+        _items.value = next
+        clearActive(recording.id)
+    }
+
+    /** Kept separately so a process death cannot masquerade as a clean recording end. */
+    @Synchronized
+    fun checkpoint(recording: LocalRecording) = write(active, json.encodeToString(recording))
+
+    @Synchronized
+    fun clearActive(id: String) {
+        if (readActive()?.id == id) active.delete()
     }
 
     @Synchronized
@@ -27,6 +40,12 @@ class RecordingStore(context: Context) {
     @Synchronized
     fun markUploading(id: String) {
         update(id) { it.copy(status = LocalRecording.STATUS_UPLOADING, error = null) }
+    }
+
+    @Synchronized
+    fun markServerCreated(id: String, serverRecordingId: String) {
+        require(serverRecordingId.isNotBlank())
+        update(id) { it.copy(serverRecordingId = serverRecordingId) }
     }
 
     @Synchronized
@@ -54,25 +73,38 @@ class RecordingStore(context: Context) {
     }
 
     private fun update(id: String, transform: (LocalRecording) -> LocalRecording) {
-        _items.value = _items.value.map { if (it.id == id) transform(it) else it }
-        persist()
+        val next = _items.value.map { if (it.id == id) transform(it) else it }
+        writeItems(next)
+        _items.value = next
     }
 
     private fun load(): List<LocalRecording> {
-        if (!file.isFile) return emptyList()
-        return runCatching {
-            json.decodeFromString<UploadRecordingList>(file.readText()).items
+        val saved = runCatching {
+            json.decodeFromString<UploadRecordingList>(atomic.openRead().bufferedReader().use { it.readText() }).items
         }.getOrElse { emptyList() }
+        val interrupted = readActive() ?: return saved
+        val recovered = if (saved.any { it.id == interrupted.id }) saved else
+            listOf(interrupted.afterInterruptedCapture()) + saved
+        // Keep the journal when persistence fails, so the next launch can recover again.
+        runCatching { writeItems(recovered); active.delete() }
+        return recovered
     }
 
-    private fun persist() {
-        runCatching {
-            val temp = File(file.parentFile, file.name + ".tmp")
-            temp.writeText(json.encodeToString(UploadRecordingList(_items.value)))
-            if (!temp.renameTo(file)) {
-                file.delete()
-                temp.renameTo(file)
-            }
+    private fun readActive(): LocalRecording? = runCatching {
+        json.decodeFromString<LocalRecording>(active.openRead().bufferedReader().use { it.readText() })
+    }.getOrNull()
+
+    private fun writeItems(items: List<LocalRecording>) =
+        write(atomic, json.encodeToString(UploadRecordingList(items)))
+
+    private fun write(target: android.util.AtomicFile, text: String) {
+        val stream = target.startWrite()
+        try {
+            stream.write(text.toByteArray(Charsets.UTF_8))
+            target.finishWrite(stream)
+        } catch (error: Exception) {
+            target.failWrite(stream)
+            throw error
         }
     }
 }

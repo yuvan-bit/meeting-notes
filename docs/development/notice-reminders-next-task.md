@@ -1,0 +1,3 @@
+Fix documented date-only deadline timezone disagreement across devices. Own todo/reminder/server schema files as necessary, coordinate shared DB additions through file note. Persist source timezone or normalized expiration instant, compatibility for old data. No Gradle. Add real behavior tests and update execution-notice. Existing manual cancellation and terminal expiry must persist.
+
+2026-12-18 timezone_fix 完成接线：server/db.py 的 todos 增量 TEXT 列循环新增 due_timezone；schemas、手机 DTO/存储/outbox、录音任务、日期末尾/逾期/分组已贯通。Python 定向 50 passed（13.82 秒），详见 execution-notice-2026-12-18.md。Gradle 未运行，主线请纳入 ProminencePlanTest、TodoStorePersistenceTest、TodoGroupingTest。旧记录/无可信来源时区仍为空值兼容，不猜来源；真机和线上双设备尚未验收。

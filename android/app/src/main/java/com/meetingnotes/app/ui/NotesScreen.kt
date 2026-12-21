@@ -1,8 +1,11 @@
 package com.meetingnotes.app.ui
 
+import com.meetingnotes.app.ui.theme.AdaptiveShape
+import com.meetingnotes.app.ui.theme.LocalCutawayUi
+import com.meetingnotes.app.ui.cutaway.CutawayNotesContent
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,9 +14,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -44,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,13 +70,13 @@ fun NotesScreen(onOpenNote: (String) -> Unit) {
     val cached = remember { container.noteCache.loadList() }
     var notes by remember { mutableStateOf<List<NoteItem>>(cached?.items ?: emptyList()) }
     var total by remember { mutableIntStateOf(cached?.total ?: 0) }
-    var loading by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(query, filter, reloadKey) {
         if (query.isNotBlank()) delay(350)
-        loading = notes.isEmpty()
+        loading = true
         error = null
         try {
             val page = container.api.listNotes(
@@ -91,10 +96,26 @@ fun NotesScreen(onOpenNote: (String) -> Unit) {
         }
     }
 
+    if (LocalCutawayUi.current) {
+        CutawayNotesContent(
+            notes = notes,
+            total = total,
+            loading = loading,
+            error = error,
+            query = query,
+            filter = filter,
+            onQueryChange = { query = it.take(60) },
+            onFilterChange = { filter = it },
+            onRefresh = { reloadKey += 1 },
+            onOpenNote = onOpenNote,
+        )
+        return
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
             Row(
@@ -103,20 +124,20 @@ fun NotesScreen(onOpenNote: (String) -> Unit) {
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "记录 · ARCHIVE",
+                        "聆序 · 资料库",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.secondary,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text("笔记", style = MaterialTheme.typography.headlineLarge)
                     Text(
-                        "每一段声音，都有迹可循",
+                        "按主题、摘要和类型，找回每一段记录",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = AdaptiveShape(RoundedCornerShape(16.dp)),
                     color = MaterialTheme.colorScheme.primaryContainer,
                 ) {
                     Column(
@@ -149,16 +170,20 @@ fun NotesScreen(onOpenNote: (String) -> Unit) {
                 },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
+                shape = AdaptiveShape(RoundedCornerShape(18.dp)),
             )
         }
 
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 listOf(
                     "" to "全部",
                     "meeting" to "会议",
                     "course" to "课程",
+                    "auto" to "未分类",
                 ).forEach { (value, label) ->
                     FilterChip(
                         selected = filter == value,
@@ -177,8 +202,9 @@ fun NotesScreen(onOpenNote: (String) -> Unit) {
             ) {
                 Text(
                     when {
-                        query.isNotBlank() -> "搜索结果 · ${notes.size} 条"
-                        filter.isNotEmpty() -> "筛选结果 · ${notes.size} 条"
+                        loading && notes.isNotEmpty() -> "正在更新 · 暂显旧结果"
+                        query.isNotBlank() -> "搜索结果 · 共 $total 条"
+                        filter.isNotEmpty() -> "筛选结果 · 共 $total 条"
                         else -> "最近归档"
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -209,9 +235,25 @@ fun NotesScreen(onOpenNote: (String) -> Unit) {
         }
 
         val failure = error
-        if (failure != null && notes.isEmpty()) {
+        if (failure != null) {
             item {
-                ErrorCard(message = failure, onRetry = { reloadKey += 1 })
+                ErrorCard(
+                    message = if (notes.isEmpty()) failure else "刷新失败，仍显示已有笔记：$failure",
+                    onRetry = { reloadKey += 1 },
+                )
+            }
+        }
+
+        if (loading && notes.isEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 42.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    CircularProgressIndicator()
+                    Text("正在加载笔记", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
 
@@ -230,7 +272,7 @@ fun NotesScreen(onOpenNote: (String) -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        if (query.isNotBlank() || filter.isNotEmpty()) "换个关键词或筛选条件试试" else "手机上传录音后，等电脑空闲时会自动生成",
+                        if (query.isNotBlank() || filter.isNotEmpty()) "换个关键词或筛选条件试试" else "完成录音并同步后，笔记会整理在这里",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -249,85 +291,71 @@ private fun NoteCard(note: NoteItem, onClick: () -> Unit) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .clickable(role = Role.Button, onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(20.dp),
+        shape = AdaptiveShape(RoundedCornerShape(20.dp)),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 15.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
         ) {
-            Box(
-                Modifier
-                    .padding(start = 12.dp)
-                    .size(width = 3.dp, height = 56.dp)
-                    .background(
-                        if (note.contentType == "course") MaterialTheme.colorScheme.tertiary
-                        else MaterialTheme.colorScheme.secondary,
-                        RoundedCornerShape(4.dp),
-                    ),
-            )
-            Column(
-                modifier = Modifier.weight(1f).padding(horizontal = 13.dp, vertical = 13.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TypeBadge(note.contentType)
-                    if (note.summaryStatus != "ready") {
-                        Spacer(Modifier.size(6.dp))
-                        Text(
-                            if (note.summaryStatus == "pending") "待整理" else "仅转写",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary,
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    if (note.pinned) {
-                        Icon(
-                            Icons.Filled.PushPin,
-                            contentDescription = "已固定",
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.secondary,
-                        )
-                    }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TypeBadge(note.contentType)
+                if (note.summaryStatus != "ready") {
+                    Spacer(Modifier.size(6.dp))
+                    Text(
+                        if (note.summaryStatus == "pending") "待整理" else "仅转写",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
                 }
+                Spacer(Modifier.weight(1f))
+                if (note.pinned) {
+                    Icon(
+                        Icons.Filled.PushPin,
+                        contentDescription = "已固定",
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.secondary,
+                    )
+                }
+            }
+            Text(
+                note.topic.ifBlank { note.title.ifBlank { "未命名记录" } },
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (note.summary.isNotBlank()) {
                 Text(
-                    note.topic.ifBlank { note.title.ifBlank { "未命名" } },
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 2,
+                    note.summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (note.summary.isNotBlank()) {
-                    Text(
-                        note.summary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val duration = formatSeconds(note.durationS)
-                    Text(
-                        buildList {
-                            add(formatIsoDate(note.createdAt))
-                            if (duration.isNotBlank()) add(duration)
-                            add("${note.files.size} 个文件")
-                            if (note.audioAvailable) add("音频")
-                        }.joinToString("  ·  "),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text("打开  ›", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val duration = formatSeconds(note.durationS)
+                Text(
+                    buildList {
+                        add(formatIsoDate(note.createdAt))
+                        if (duration.isNotBlank()) add(duration)
+                        add("${note.files.size} 个文件")
+                        if (note.audioAvailable) add("音频")
+                    }.joinToString("  ·  "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text("查看记录  ›", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             }
         }
     }
@@ -343,7 +371,7 @@ fun TypeBadge(contentType: String) {
         else -> MaterialTheme.colorScheme.surfaceVariant to
             MaterialTheme.colorScheme.onSurfaceVariant
     }
-    Surface(shape = RoundedCornerShape(50), color = background) {
+    Surface(shape = AdaptiveShape(RoundedCornerShape(50)), color = background) {
         Text(
             typeLabel(contentType),
             style = MaterialTheme.typography.labelSmall,

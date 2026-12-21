@@ -14,15 +14,16 @@ object TodoSync {
     private val mutex = Mutex()
 
     suspend fun sync(api: ApiClient, store: TodoStore): TodoSyncResult = mutex.withLock {
-        val snapshot = try {
-            pull(api, store)
+        try {
+            store.requireHealthy()
+            val snapshot = pull(api, store)
+            store.applySync(snapshot, full = store.lastSyncAt() == null)
+            push(api, store, snapshot.supportsPhoneActions)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             return@withLock TodoSyncResult(false, e.message ?: "同步待办失败")
         }
-        store.applySync(snapshot, full = store.lastSyncAt() == null)
-        push(api, store, snapshot.supportsPhoneActions)
     }
 
     private suspend fun pull(api: ApiClient, store: TodoStore): TodoPage {
@@ -107,6 +108,8 @@ object TodoSync {
 
                     else -> store.completePending(op)
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: ApiException) {
                 if (e.statusCode == 409) {
                     conflicts += 1

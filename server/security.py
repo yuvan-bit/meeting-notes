@@ -8,6 +8,50 @@ import time
 from collections import defaultdict, deque
 
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+SCRYPT_N = 2**14
+SCRYPT_R = 8
+# OWASP's lower-memory scrypt profile: N=2^14, r=8, p=5 (16 MiB).
+SCRYPT_P = 5
+_PASSWORD_SLOTS = threading.BoundedSemaphore(2)
+
+
+class PasswordHashBusy(Exception):
+    pass
+
+
+def _derive_password(password: str, salt: bytes) -> bytes:
+    if not _PASSWORD_SLOTS.acquire(blocking=False):
+        raise PasswordHashBusy("密码验证繁忙，请稍后重试")
+    try:
+        return hashlib.scrypt(
+            password.encode("utf-8"), salt=salt, n=SCRYPT_N, r=SCRYPT_R,
+            p=SCRYPT_P, maxmem=64 * 1024 * 1024, dklen=32,
+        )
+    finally:
+        _PASSWORD_SLOTS.release()
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    derived = _derive_password(password, salt)
+    return f"scrypt${SCRYPT_N}${SCRYPT_R}${SCRYPT_P}${salt.hex()}${derived.hex()}"
+
+
+def verify_password(password: str, encoded: str | None) -> bool:
+    # Always do a KDF, including for unknown usernames. Stored parameters are
+    # deliberately fixed so a malformed hash cannot request unbounded memory.
+    valid = False
+    salt, expected = b"lingxu-dummy-key", bytes(32)
+    try:
+        scheme, n, r, p, salt_hex, digest_hex = (encoded or "").split("$")
+        if (scheme, n, r, p) == ("scrypt", str(SCRYPT_N), str(SCRYPT_R), str(SCRYPT_P)):
+            parsed_salt, parsed_digest = bytes.fromhex(salt_hex), bytes.fromhex(digest_hex)
+            if len(parsed_salt) == 16 and len(parsed_digest) == 32:
+                salt, expected, valid = parsed_salt, parsed_digest, True
+    except (ValueError, TypeError):
+        pass
+    actual = _derive_password(password, salt)
+    return hmac.compare_digest(actual, expected) and valid
 
 
 def new_token() -> str:

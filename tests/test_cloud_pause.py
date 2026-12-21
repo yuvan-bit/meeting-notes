@@ -14,7 +14,11 @@ class FakeClient:
     def __init__(self) -> None:
         self.uploaded = []
 
-    def upload_result(self, job_id, paths):
+    def claim_job(self, job_id):
+        return {"job_id": job_id, "status": "leased", "attempts": 1}
+
+    def upload_result(self, job_id, paths, attempt):
+        assert attempt == 1
         self.uploaded.append((job_id, [path.name for path in paths]))
         return {"note_id": "note_1", "duplicate": False}
 

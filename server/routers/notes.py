@@ -62,9 +62,9 @@ def list_notes(
     db: sqlite3.Connection = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
-    where: list[str] = []
-    params: list[object] = []
-    if content_type in {"meeting", "course"}:
+    where: list[str] = ["n.user_id=?"]
+    params: list[object] = [device["user_id"]]
+    if content_type in {"meeting", "course", "auto"}:
         where.append("n.content_type=?")
         params.append(content_type)
     term = q.strip()
@@ -107,15 +107,15 @@ def note_detail(
         "SELECT n.*, r.title, r.duration_s, r.audio_path, r.audio_deleted_at, "
         "r.pinned, r.id AS recording_id, j.id AS job_id "
         "FROM notes n JOIN jobs j ON j.id=n.job_id "
-        "JOIN recordings r ON r.id=j.recording_id WHERE n.job_id=?",
-        (job_id,),
+        "JOIN recordings r ON r.id=j.recording_id WHERE n.job_id=? AND n.user_id=?",
+        (job_id, device["user_id"]),
     ).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="笔记不存在")
 
     note_dir = settings.notes_dir / row["dir_rel"]
     minutes_path = note_dir / "minutes.md"
-    minutes = minutes_path.read_text(encoding="utf-8") if minutes_path.is_file() else ""
+    minutes = minutes_path.read_bytes().decode("utf-8") if minutes_path.is_file() else ""
 
     meta: dict = {}
     meta_path = note_dir / "meta.json"
@@ -172,59 +172,113 @@ def sync_imported_summary(
     db: sqlite3.Connection = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
-    """Only replace minutes for a known transcript and an unmodified base revision."""
-    if not payload.minutes.strip() or len(payload.minutes.encode()) > settings.max_result_file_bytes:
+    """Publish a new immutable revision for an unchanged transcript and base."""
+    import os
+
+    from ..uploads import sync_directory
+    from ..utils import sha256_file
+
+    new = payload.minutes.encode("utf-8")
+    if not payload.minutes.strip() or len(new) > settings.max_result_file_bytes:
         raise HTTPException(status_code=400, detail="总结为空或过长")
-    with db:
-        db.execute("BEGIN IMMEDIATE")
-        row = db.execute("SELECT * FROM notes WHERE job_id=?", (job_id,)).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail="逐字稿尚未同步或服务器需要升级")
-        folder = settings.notes_dir / row["dir_rel"]
-        source, current = folder / "transcript.txt", folder / "minutes.md"
-        if not source.is_file() or hashlib.sha256(source.read_bytes()).hexdigest() != payload.transcript_sha256:
-            raise HTTPException(status_code=409, detail="云端逐字稿已变更，未覆盖")
-        old = current.read_bytes()
-        new = payload.minutes.encode("utf-8")
-        response = {"note_id": row["id"], "job_id": job_id, "summary_status": "ready"}
-        if old == new and row["summary_status"] == "ready":
-            return {**response, "duplicate": True}
-        if hashlib.sha256(old).hexdigest() not in payload.parents:
-            raise HTTPException(status_code=409, detail="云端总结已变更，未覆盖")
-        meta_path = folder / "meta.json"
-        old_meta = meta_path.read_bytes() if meta_path.is_file() else None
-        files = json_loads(row["files_json"], [])
-        now = iso()
-        if old_meta:
-            meta = json.loads(old_meta)
-            meta.update(summary_status="ready", summary_mode="web", summary_model=payload.provider,
-                        summary_num_gpu=None, summary_chunks=1, summary_elapsed_s=None,
-                        summary_imported_at=now, topic=payload.topic, summary=payload.summary)
-            new_meta = json.dumps(meta, ensure_ascii=False, indent=2).encode("utf-8")
-        for item in files:
-            if item["name"] == "minutes.md":
-                item["size_bytes"] = len(new)
-            if old_meta and item["name"] == "meta.json":
-                item["size_bytes"] = len(new_meta)
-        db.execute(
-            "UPDATE notes SET summary_status='ready', topic=?, summary=?, files_json=?, updated_at=? WHERE id=?",
-            (payload.topic, payload.summary, json.dumps(files), now, row["id"]),
-        )
-        changes = [(current, old, new)]
-        if old_meta:
-            changes.append((meta_path, old_meta, new_meta))
-        changed = []
-        try:
-            for path, before, after in changes:
-                temp = path.with_suffix(".summary.tmp")
-                temp.write_bytes(after)
-                temp.replace(path)
-                changed.append((path, before))
-            db.commit()
-        except Exception:
-            for path, before in changed:
-                path.write_bytes(before)
-            raise
+    row = db.execute("SELECT * FROM notes WHERE job_id=? AND user_id=?", (job_id, device["user_id"])).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="逐字稿尚未同步或服务器需要升级")
+    folder = note_file_path(settings, row["dir_rel"], "transcript.txt").parent
+
+    def signatures():
+        result = {}
+        for name in sorted(RESULT_FILE_NAMES):
+            path = folder / name
+            if path.is_file():
+                stat = path.stat()
+                result[name] = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        return result
+
+    before_files = signatures()
+    source, current = folder / "transcript.txt", folder / "minutes.md"
+    if not source.is_file() or sha256_file(source) != payload.transcript_sha256:
+        raise HTTPException(status_code=409, detail="云端逐字稿已变更，未覆盖")
+    old = current.read_bytes()
+    response = {"note_id": row["id"], "job_id": job_id, "summary_status": "ready"}
+    if old == new and row["summary_status"] == "ready":
+        return {**response, "duplicate": True}
+    if row["manual_revision"]:
+        raise HTTPException(status_code=409, detail="笔记已有手工修改，未覆盖")
+    if hashlib.sha256(old).hexdigest() not in payload.parents:
+        raise HTTPException(status_code=409, detail="云端总结已变更，未覆盖")
+    meta_path = folder / "meta.json"
+    old_meta = meta_path.read_bytes() if meta_path.is_file() else None
+    new_meta = old_meta
+    files = json_loads(row["files_json"], [])
+    now = iso()
+    if old_meta:
+        meta = json.loads(old_meta)
+        meta.update(summary_status="ready", summary_mode="web", summary_model=payload.provider,
+                    summary_num_gpu=None, summary_chunks=1, summary_elapsed_s=None,
+                    summary_imported_at=now, topic=payload.topic, summary=payload.summary)
+        new_meta = json.dumps(meta, ensure_ascii=False, indent=2).encode("utf-8")
+    for item in files:
+        if item["name"] == "minutes.md":
+            item["size_bytes"] = len(new)
+        if old_meta and item["name"] == "meta.json":
+            item["size_bytes"] = len(new_meta)
+
+    revision_rel = notes_rel_dir(utcnow(), job_id) / new_id("summary")
+    revision = settings.notes_dir / revision_rel
+    created = published = False
+    try:
+        revision.parent.mkdir(parents=True, exist_ok=True)
+        revision.mkdir(exist_ok=False)
+        created = True
+        for name in sorted(before_files):
+            with (revision / name).open("xb") as target:
+                if name == "minutes.md":
+                    target.write(new)
+                elif name == "meta.json" and new_meta is not None:
+                    target.write(new_meta)
+                else:
+                    with (folder / name).open("rb") as original:
+                        shutil.copyfileobj(original, target, length=1024 * 1024)
+                target.flush()
+                os.fsync(target.fileno())
+        # Hashes and file I/O happen outside the write transaction. The checked
+        # immutable source directory is bound to the DB revision by the CAS.
+        if signatures() != before_files or sha256_file(revision / "transcript.txt") != payload.transcript_sha256:
+            raise HTTPException(status_code=409, detail="云端文件在发布期间变更，未覆盖")
+        directory = revision
+        while directory != settings.notes_dir:
+            sync_directory(directory)
+            directory = directory.parent
+        sync_directory(settings.notes_dir)
+
+        revision_fields = ("id", "dir_rel", "updated_at", "manual_revision", "files_json", "summary_status")
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            latest = db.execute("SELECT * FROM notes WHERE job_id=? AND user_id=?",
+                                (job_id, device["user_id"])).fetchone()
+            if latest is None or any(latest[key] != row[key] for key in revision_fields) or latest["manual_revision"]:
+                raise HTTPException(status_code=409, detail="云端笔记已变更或已有手工修改，未覆盖")
+            changed = db.execute(
+                "UPDATE notes SET summary_status='ready', topic=?, summary=?, files_json=?, updated_at=?, dir_rel=? "
+                "WHERE id=? AND user_id=? AND dir_rel=? AND updated_at=? AND manual_revision=0",
+                (payload.topic, payload.summary, json.dumps(files), now, revision_rel.as_posix(),
+                 row["id"], device["user_id"], row["dir_rel"], row["updated_at"]),
+            ).rowcount
+            if changed != 1:
+                raise HTTPException(status_code=409, detail="云端笔记已变更，未覆盖")
+        published = True
+    finally:
+        if created and not published:
+            # A commit error may have an uncertain outcome. Never delete files
+            # if the DB references them, or if that check itself is unavailable.
+            try:
+                referenced = db.execute("SELECT 1 FROM notes WHERE dir_rel=? LIMIT 1",
+                                        (revision_rel.as_posix(),)).fetchone()
+            except sqlite3.Error:
+                referenced = True
+            if not referenced:
+                shutil.rmtree(revision, ignore_errors=True)
     return {**response, "duplicate": False}
 
 
@@ -236,34 +290,94 @@ def update_note_metadata(
     db: sqlite3.Connection = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
+    import os
+
+    from ..uploads import sync_directory
+
     row = db.execute(
-        "SELECT id, dir_rel FROM notes WHERE job_id=?", (job_id,)
+        "SELECT * FROM notes WHERE job_id=? AND user_id=?", (job_id, device["user_id"])
     ).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="笔记不存在")
+    folder = note_file_path(settings, row["dir_rel"], "meta.json").parent
 
-    now = iso()
-    with db:
-        db.execute(
-            "UPDATE notes SET topic=?, summary=?, updated_at=? WHERE job_id=?",
-            (payload.topic, payload.summary[:500], now, job_id),
-        )
+    def signatures():
+        result = {}
+        for name in sorted(RESULT_FILE_NAMES):
+            path = folder / name
+            if path.is_file():
+                stat = path.stat()
+                result[name] = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        return result
 
-    meta_path = settings.notes_dir / row["dir_rel"] / "meta.json"
-    if meta_path.is_file():
+    before_files = signatures()
+    meta_path = folder / "meta.json"
+    new_meta = None
+    if "meta.json" in before_files:
+        # Old imports without a JSON object remain editable. Preserve their
+        # original file; only an existing object has editable metadata fields.
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
             if isinstance(meta, dict):
-                meta["topic"] = payload.topic
-                meta["summary"] = payload.summary[:500]
-                temp = meta_path.with_suffix(".json.tmp")
-                temp.write_text(
-                    json.dumps(meta, ensure_ascii=False, indent=2) + "\n",
-                    encoding="utf-8",
-                )
-                temp.replace(meta_path)
-        except (OSError, ValueError):
+                meta.update(topic=payload.topic, summary=payload.summary[:500])
+                new_meta = (json.dumps(meta, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        except (ValueError, UnicodeError):
             pass
+    files = json_loads(row["files_json"], [])
+    if new_meta is not None:
+        for item in files:
+            if item["name"] == "meta.json":
+                item["size_bytes"] = len(new_meta)
+    now = iso()
+    revision_rel = notes_rel_dir(utcnow(), job_id) / new_id("metadata")
+    revision = settings.notes_dir / revision_rel
+    created = published = False
+    try:
+        revision.parent.mkdir(parents=True, exist_ok=True)
+        revision.mkdir(exist_ok=False)
+        created = True
+        for name in sorted(before_files):
+            with (revision / name).open("xb") as target:
+                if name == "meta.json" and new_meta is not None:
+                    target.write(new_meta)
+                else:
+                    with (folder / name).open("rb") as original:
+                        shutil.copyfileobj(original, target, length=1024 * 1024)
+                target.flush()
+                os.fsync(target.fileno())
+        if signatures() != before_files:
+            raise HTTPException(status_code=409, detail="云端文件在修改期间变更，请重新读取后编辑")
+        directory = revision
+        while directory != settings.notes_dir:
+            sync_directory(directory)
+            directory = directory.parent
+        sync_directory(settings.notes_dir)
+
+        revision_fields = ("id", "dir_rel", "updated_at", "manual_revision", "files_json", "summary_status", "topic", "summary")
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            latest = db.execute("SELECT * FROM notes WHERE job_id=? AND user_id=?",
+                                (job_id, device["user_id"])).fetchone()
+            if latest is None or any(latest[key] != row[key] for key in revision_fields):
+                raise HTTPException(status_code=409, detail="云端笔记已有新修订，请重新读取后编辑")
+            changed = db.execute(
+                "UPDATE notes SET topic=?, summary=?, updated_at=?, manual_revision=manual_revision+1, "
+                "dir_rel=?, files_json=? WHERE id=? AND user_id=? AND dir_rel=? AND updated_at=? AND manual_revision=?",
+                (payload.topic, payload.summary[:500], now, revision_rel.as_posix(), json.dumps(files),
+                 row["id"], device["user_id"], row["dir_rel"], row["updated_at"], row["manual_revision"]),
+            ).rowcount
+            if changed != 1:
+                raise HTTPException(status_code=409, detail="云端笔记已有新修订，请重新读取后编辑")
+        published = True
+    finally:
+        if created and not published:
+            try:
+                referenced = db.execute("SELECT 1 FROM notes WHERE dir_rel=? LIMIT 1",
+                                        (revision_rel.as_posix(),)).fetchone()
+            except sqlite3.Error:
+                referenced = True
+            if not referenced:
+                shutil.rmtree(revision, ignore_errors=True)
 
     return {
         "job_id": job_id,
@@ -283,7 +397,7 @@ def download_note_file(
 ):
     if name not in RESULT_FILE_NAMES:
         raise HTTPException(status_code=404, detail="文件不存在")
-    row = db.execute("SELECT dir_rel FROM notes WHERE job_id=?", (job_id,)).fetchone()
+    row = db.execute("SELECT dir_rel FROM notes WHERE job_id=? AND user_id=?", (job_id, device["user_id"])).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="笔记不存在")
     path = note_file_path(settings, row["dir_rel"], name)
@@ -302,8 +416,8 @@ def pin_note(
 ):
     row = db.execute(
         "SELECT r.id FROM notes n JOIN jobs j ON j.id=n.job_id "
-        "JOIN recordings r ON r.id=j.recording_id WHERE n.job_id=?",
-        (job_id,),
+        "JOIN recordings r ON r.id=j.recording_id WHERE n.job_id=? AND n.user_id=?",
+        (job_id, device["user_id"]),
     ).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="笔记不存在")
@@ -369,6 +483,8 @@ async def import_local_note(
     temp_dir.mkdir(parents=True, exist_ok=False)
     total = 0
     seen: set[str] = set()
+    final_dir: Path | None = None
+    published = False
     try:
         for item in uploads:
             if not isinstance(item, StarletteUploadFile):
@@ -402,16 +518,14 @@ async def import_local_note(
         if not (temp_dir / "minutes.md").is_file():
             raise HTTPException(status_code=400, detail="缺少 minutes.md")
 
-        existing = db.execute("SELECT * FROM notes WHERE job_id=?", (job_id,)).fetchone()
+        existing = db.execute("SELECT * FROM notes WHERE job_id=? AND user_id=?", (job_id, device["user_id"])).fetchone()
         duplicate = existing is not None
-        final_dir = settings.notes_dir / notes_rel_dir(created, job_id)
+        if existing and existing["manual_revision"]:
+            raise HTTPException(status_code=409, detail="云端笔记已有手工修改，未覆盖")
+        revision_rel = notes_rel_dir(created, job_id) / new_id("import")
+        final_dir = settings.notes_dir / revision_rel
         final_dir.parent.mkdir(parents=True, exist_ok=True)
-        old_dir = settings.notes_dir / existing["dir_rel"] if existing else None
-        if final_dir.exists():
-            shutil.rmtree(final_dir, ignore_errors=True)
         shutil.move(str(temp_dir), str(final_dir))
-        if old_dir is not None and old_dir != final_dir and old_dir.is_dir():
-            shutil.rmtree(old_dir, ignore_errors=True)
 
         files = []
         for path in sorted(final_dir.iterdir()):
@@ -422,15 +536,22 @@ async def import_local_note(
         local_filename = f"{Path(local_id).name[:60] or 'local'}.local"
         digest = hashlib.sha256(local_id.encode("utf-8")).hexdigest()
         with db:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute("SELECT updated_at,manual_revision FROM notes WHERE job_id=? AND user_id=?",
+                                 (job_id,device["user_id"])).fetchone()
+            if (current is not None) != (existing is not None) or (current and
+                    (current["manual_revision"] or current["updated_at"]!=existing["updated_at"])):
+                raise HTTPException(status_code=409,detail="云端笔记已变更，未覆盖")
             db.execute(
-                "INSERT INTO recordings(id, device_id, title, content_type, original_filename, "
+                "INSERT INTO recordings(user_id, id, device_id, title, content_type, original_filename, "
                 "client_upload_id, size_bytes, sha256, duration_s, status, audio_path, chunk_size, "
                 "total_chunks, created_at, uploaded_at, pinned, audio_deleted_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 'done', NULL, 0, 0, ?, ?, 0, ?) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'done', NULL, 0, 0, ?, ?, 0, ?) "
                 "ON CONFLICT(id) DO UPDATE SET title=excluded.title, "
                 "content_type=excluded.content_type, duration_s=excluded.duration_s, "
                 "uploaded_at=excluded.uploaded_at",
                 (
+                    device["user_id"],
                     recording_id,
                     device["id"],
                     title,
@@ -445,25 +566,26 @@ async def import_local_note(
                 ),
             )
             db.execute(
-                "INSERT INTO jobs(id, recording_id, status, attempts, created_at, started_at, finished_at) "
-                "VALUES (?, ?, 'done', 0, ?, ?, ?) "
+                "INSERT INTO jobs(user_id, id, recording_id, status, attempts, created_at, started_at, finished_at) "
+                "VALUES (?, ?, ?, 'done', 0, ?, ?, ?) "
                 "ON CONFLICT(id) DO UPDATE SET status='done', finished_at=excluded.finished_at, error=NULL",
-                (job_id, recording_id, iso(created), iso(created), iso(now)),
+                (device["user_id"], job_id, recording_id, iso(created), iso(created), iso(now)),
             )
             db.execute(
-                "INSERT INTO notes(id, job_id, content_type, topic, summary, dir_rel, files_json, "
-                "created_at, updated_at, summary_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "INSERT INTO notes(user_id, id, job_id, content_type, topic, summary, dir_rel, files_json, "
+                "created_at, updated_at, summary_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(job_id) DO UPDATE SET content_type=excluded.content_type, "
                 "summary_status=excluded.summary_status, "
                 "topic=excluded.topic, summary=excluded.summary, dir_rel=excluded.dir_rel, "
                 "files_json=excluded.files_json, updated_at=excluded.updated_at",
                 (
+                    device["user_id"],
                     note_id,
                     job_id,
                     content_type,
                     topic,
                     summary,
-                    notes_rel_dir(created, job_id).as_posix(),
+                    revision_rel.as_posix(),
                     json.dumps(files, ensure_ascii=False),
                     iso(created),
                     iso(now),
@@ -472,10 +594,11 @@ async def import_local_note(
             )
             if not duplicate:
                 db.execute(
-                    "INSERT INTO events(id, job_id, type, message, created_at) "
-                    "VALUES (?, ?, 'imported', '本地纪要已同步', ?)",
-                    (new_id("evt"), job_id, iso(now)),
+                    "INSERT INTO events(user_id, id, job_id, type, message, created_at) "
+                    "VALUES (?, ?, ?, 'imported', '本地纪要已同步', ?)",
+                    (device["user_id"], new_id("evt"), job_id, iso(now)),
                 )
+        published = True
         return {
             "job_id": job_id,
             "note_id": note_id,
@@ -487,3 +610,5 @@ async def import_local_note(
     finally:
         if temp_dir.exists():
             shutil.rmtree(temp_dir, ignore_errors=True)
+        if final_dir is not None and not published:
+            shutil.rmtree(final_dir,ignore_errors=True)

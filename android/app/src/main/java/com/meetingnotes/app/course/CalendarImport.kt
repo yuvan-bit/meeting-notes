@@ -26,6 +26,22 @@ import java.time.temporal.ChronoUnit
 private val china = ZoneId.of("Asia/Shanghai")
 private val hm = DateTimeFormatter.ofPattern("HH:mm")
 
+internal data class CalendarLessonChanges(val added: Int, val missing: Int)
+
+private data class CalendarLessonKey(
+    val date: String, val title: String, val start: String, val end: String, val location: String,
+)
+
+/** Unknown clock times cannot support a definite added/missing count. */
+internal fun compareCalendarLessons(saved: Semester, updated: List<Lesson>): CalendarLessonChanges? {
+    val previous = saved.rows.map { it.resolvedFor(saved.periods) }
+    if (previous.any { !it.hasClockTime } || updated.any { !it.hasClockTime }) return null
+    fun key(lesson: Lesson) = CalendarLessonKey(lesson.date, lesson.title, lesson.start, lesson.end, lesson.location)
+    val old = previous.map(::key).toSet()
+    val current = updated.map(::key).toSet()
+    return CalendarLessonChanges((current - old).size, (old - current).size)
+}
+
 internal fun calendarLesson(first: LocalDate, weeks: Int, begin: Long, end: Long, name: String, place: String): Lesson? {
     val start = Instant.ofEpochMilli(begin).atZone(china)
     val finish = Instant.ofEpochMilli(end).atZone(china)
@@ -115,9 +131,9 @@ internal fun CalendarImport(saved: Semester?, onClose: () -> Unit, onPreview: (S
             result = Semester(1, monday, count, lessons)
             status = "读取到 "+lessons.size+" 次安排。确认前请检查有无普通会议。"
             if (saved?.monday == first && saved.weeks == count) {
-                val old = saved.rows.map { it.copy(teacher = "") }.toSet()
-                val updated = lessons.toSet()
-                status += " 比原表新增 "+(updated-old).size+" 次，未见 "+(old-updated).size+" 次。未见不代表已取消。"
+                val changes = compareCalendarLessons(saved, lessons)
+                status += if (changes == null) " 部分课程尚未确认上课钟点，暂不比较新增与未见，请逐项核对。"
+                    else " 比原表新增 ${changes.added} 次，未见 ${changes.missing} 次。未见不代表已取消。"
             }
         } catch (e: CancellationException) { throw e } catch (_: Exception) { status = "读取失败，请检查日历权限或使用课表文件。" }
     }

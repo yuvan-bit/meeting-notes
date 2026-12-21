@@ -1,8 +1,18 @@
-# 会议记录（Meeting Notes）
+# 聆序（Lingxu）
 
-本地优先的会议和课程录音工具。安卓端支持录音和断点上传，电脑可预取音频并在空闲时用 FunASR 或 faster-whisper 转写。默认先保存逐字稿，再由你在工作台准备材料，手动提交给所选网页 AI 并导回回答。也可只转写或选择本地 Ollama。详见[网页总结使用指南](docs/web-summary.md)。
+记录，让日常有序。
 
-音频默认只在本机处理；云端控制面只做配对、任务队列、文件中转和笔记存储，不运行 ASR/LLM。远程访问通过 Tailscale Serve 发布到 tailnet 内，不开放公网端口。
+<img src="assets/app_icon.png" alt="聆序图标" width="96" />
+
+[品牌与图标源文件](docs/brand.md)
+
+收拢录音、课程和待办的个人工作台。安卓端支持录音和断点上传，电脑可预取音频并在空闲时用 FunASR 或 faster-whisper 转写。默认先保存逐字稿，再由你在工作台准备材料，手动提交给所选网页 AI 并导回回答。也可只转写或选择本地 Ollama。详见[网页总结使用指南](docs/web-summary.md)。
+
+安卓当前为0.4.18/code28，支持内置HTTPS入口、邀请码注册/已有账号登录、个人主页和本地头像；本轮连接修复已保留数据安装，用户连续10次连接正常。新设备首次需联网认证，成功登录后可离线录音和使用缓存，联网补同步。服务端提供持久处理、按实际录音时间和内容归类、自建档案、笔记高亮/照片及受限答疑。通知支持本人/所有人任务、可取得原图时的本地OCR、分享/导入图片和录音任务醒目；源码实现与真机体验的验证范围见[详细交接](docs/development/HANDOFF_2026-12-18.md)。
+
+账号采用小范围邀请注册：管理员通过 `invite-code` 生成一次性高熵邀请码，可选绑定目标邮箱和有效期；邀请码只以哈希保存，注册成功、过期或管理员撤销后不能再次使用。用户用邀请码、邮箱、昵称和至少 15 位密码注册，服务器分配 15 位随机纯数字用户 ID；注册完成后用短期账号会话生成一次性设备配对码，设备凭据随后独立保存。当前版本按可信渠道分发邀请码，尚未接入邮件发送与邮箱验证服务，不应当作公开自助注册入口。
+
+当前服务器通过Nginx的`/meeting/`提供公网HTTPS，普通手机不需Tailscale或手填地址；用户已授权停用服务器Tailscale。线上由本地SenseVoice转写，Responses网关做文字总结及知识点AI，已核验约99分钟真实录音的音频覆盖、产物、公网读取、高亮和一次答疑。识别准确性尚未人工验收，网关存在历史uncertain；手机问答历史回看、本人档案为空时的任务回填等缺口仍保留。PC本地工作台为另一使用路径，其模型能力不代表服务器能力。详见[详细交接](docs/development/HANDOFF_2026-12-18.md)、[执行记录](docs/development/EXECUTION_2026-12-18.md)及[服务器发布手册](deploy/server-release-2026-12-18.md)。
 
 ## 功能
 
@@ -24,7 +34,7 @@
 ```text
 ┌──────────────┐   录音 / 分片上传 / 浏览下载   ┌──────────────────────┐
 │  Android App │ ─────────────────────────────▶ │  FastAPI + SQLite    │
-└──────────────┘        HTTPS（Tailscale）      │  任务队列 / 文件仓库  │
+└──────────────┘        公网 HTTPS /meeting    │  任务队列 / 文件仓库  │
                                                 └──────────┬───────────┘
 ┌──────────────┐   预取音频 / 回传结果                     │
 │  PC 空闲代理 │ ◀─────────────────────────────────────────┘
@@ -61,7 +71,7 @@ assets/             图标
 **云端**
 
 - Linux 服务器，Python 3.10+，建议 2 核 2GB 起
-- 手机、PC、服务器加入同一个 Tailscale 网络
+- 当前公网安卓包不需要 Tailscale；采用旧内网部署的设备仍需加入对应 Tailscale 网络
 - 安卓 8.0+；构建需要 JDK 17 与 Android SDK 35
 
 ## 本地使用
@@ -121,7 +131,9 @@ MEETING_AUDIO_MAX_MB=5120
 MEETING_AUDIO_RETENTION_DAYS=30
 ```
 
-### 2. 通过 Tailscale 发布
+### 2. 公网 HTTPS 与可选 Tailscale
+
+当前安装使用[服务器发布手册](deploy/server-release-2026-12-18.md)：API 仅监听回环，由现有 HTTPS 站点的独立前缀转发，保留同机站点和认证。普通用户入口编入 Release；邀请注册、登录和后续设备凭据鉴权均走该入口。以下为保留的 Tailscale 运维/旧部署方式。
 
 按 [deploy/go-live.md](deploy/go-live.md) 安装 Tailscale、启用 Serve，并确认：
 
@@ -187,7 +199,7 @@ cd android
 ./gradlew assembleDebug
 ```
 
-APK 位于 `android/app/build/outputs/apk/debug/app-debug.apk`。安装后在 App 内填写服务器地址和 `pair-code --role phone` 生成的一次性配对码。
+APK 位于 `android/app/build/outputs/apk/debug/app-debug.apk`。正式用户使用编入 HTTPS 入口的 Release，首次凭邀请码注册或登录已有账号；手填地址和旧配对选项只供开发连接。
 
 正式使用需要固定签名，才能让后续版本覆盖安装：
 
@@ -199,12 +211,12 @@ powershell -ExecutionPolicy Bypass -File tools\setup_android_signing.ps1
 
 ```bash
 cd android
-./gradlew assembleRelease
+./gradlew -PpublicBaseUrl=https://your-server/meeting assembleRelease
 ```
 
 APK 位于 `android/app/build/outputs/apk/release/app-release.apk`。首次从旧的 debug 签名包切换到正式签名包时，Android 会拒绝覆盖安装；请先上传未同步的录音，卸载旧版后手动安装一次。此后 App 启动时会自动检查新版本，也可以到“设置 → 应用更新”手动检查、下载并调起系统安装器。系统会要求允许“安装未知应用”，不会静默安装。
 
-正式版只接受 HTTPS 服务器地址；服务器地址未写协议时默认补全 `https://`。调试构建允许显式填写 `http://` 以便本机联调，配对页会显示明文传输警告。不要在日常使用的手机上通过公网明文 HTTP 传输设备令牌和录音。
+正式包通过 `-PpublicBaseUrl`（或构建环境 `MEETING_PUBLIC_BASE_URL`）内置 HTTPS 地址，普通界面隐藏运维地址。未配置入口的包会明确显示未配置并禁用登录。已连接旧设备保留其 owner 和服务器，不静默切换或清缓存。调试构建仍支持显式 HTTP 联调。
 
 ### 5. 发布安卓更新
 
@@ -215,7 +227,7 @@ sudo -u meeting .venv/bin/python -m server.cli publish-apk /path/meeting-notes.a
   --version-code 3 --version-name 0.2.1 --changelog "修复若干问题"
 ```
 
-发布内容写入 `/var/lib/meeting-notes/app/latest.json` 和 `latest.apk`。App 通过 `GET /api/v1/app/latest` 检查版本，下载后校验 SHA-256 与文件大小，再交给系统安装器。更新接口不需要设备令牌，因此只能通过 Tailscale 暴露，不要直接开到公网。
+发布内容写入 `/var/lib/meeting-notes/app/latest.json` 和 `latest.apk`。App 通过 `GET /api/v1/app/latest` 检查版本，下载后校验 SHA-256 与文件大小，再交给系统安装器。更新元数据与签名 APK 可公开下载；账号、音频、笔记和私有图片仍要求各自设备鉴权。公网部署前缀由客户端保留，服务器返回的相对 API 路径不能脱离该前缀使用。
 
 ## 配置
 
@@ -252,6 +264,18 @@ sudo -u meeting .venv/bin/python -m server.cli publish-apk /path/meeting-notes.a
 | `MEETING_CHAT_KEEP_ALIVE` | `5s` | 模型驻留时间，处理完尽快释放显存 |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama 地址 |
 
+云端录音处理由服务端 dispatcher 负责：录音完整上传后会持久排入转写队列，转写成功后再运行总结。`MEETING_AI_PROVIDER=responses` 会同时启用云端总结和笔记知识点 AI；`MEETING_TRANSCRIPTION_PROVIDER` 单独选择音频转写 provider。设置示例：
+
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `MEETING_AI_PROVIDER` | 关闭 | 云端 AI provider；设为 `responses` 后启用共享 Responses 配置 |
+| `MEETING_AI_BASE_URL` | `https://apikey.casa/v1` | Responses 服务基址 |
+| `MEETING_AI_BEARER_TOKEN` | 空 | Responses bearer token；只放在服务端受保护的运行环境中 |
+| `MEETING_AI_MODEL` | `gpt-6.1-sol` | 云端总结及知识点 AI 模型 |
+| `MEETING_TRANSCRIPTION_PROVIDER` | 关闭 | `local_sensevoice`、`deepseek` 或 `assemblyai`；与总结网关凭据分开 |
+| `MEETING_TRANSCRIPTION_MODEL_DIR` | 空 | `local_sensevoice` 模型目录 |
+| `MEETING_TRANSCRIPTION_API_KEY` | 空 | 远程转写 provider 的独立凭据 |
+
 云端配置见 `/etc/meeting-notes.env`，完整 API 契约见 [docs/cloud-architecture.md](docs/cloud-architecture.md)。
 
 ## 排障
@@ -273,14 +297,14 @@ pytest -q server/tests tests
 
 ## 交接
 
-开发进度和待验证事项见[开发交接](docs/development/NEXT_SESSION.md)，历史部署记录见 [HANDOFF.md](HANDOFF.md)。
+开发进度和待验证事项见[日期版交接](docs/development/NEXT_SESSION_2026-12-18.md)和[本次执行记录](docs/development/EXECUTION_2026-12-18.md)，历史部署记录见 [HANDOFF.md](HANDOFF.md)。
 
 ## 数据与隐私
 
 - 本地音频、转写和纪要默认只写入 `data/`，不会上传，除非配置了云端代理。
 - 云端设备令牌保存在 `data/cloud/agent.json`；服务端只存令牌哈希。安卓端令牌使用 Android Keystore AES-GCM 加密保存，旧明文会在读取时迁移。
 - 云端音频默认 30 天后或被 LRU 清理；笔记与逐字稿不参与 5GB 配额。
-- 聊天待办默认关闭；开启后只采集用户加入白名单的会话，不读取聊天历史、不自动回复、不执行消息里的指令、不上传截图；原文缓存有效期 24 小时，待办和短证据另行保留。请只监控自己参与的会话，并自行确认是否符合微信/企业微信条款和当地法律。
+- 聊天待办默认关闭；开启后只采集用户加入白名单的会话，不读取聊天历史、不自动回复、不执行消息里的指令。通知原图及分享/导入图片在手机本地 OCR，不把原图作为聊天附件上传；用户主动添加的头像/笔记照片存入鉴权私有图片库。聊天原文缓存有效期 24 小时，待办和短证据另行保留。请只监控自己参与的会话，并自行确认是否符合微信/企业微信条款和当地法律。
 - 首次下载模型需要联网。网页总结只在你选择打开时请求默认浏览器访问服务主页。提交文字或文件会让对应平台收到内容，自动隐藏可能遗漏信息，请先核对预览。网页脱敏不改变原始逐字稿及配对服务器同步内容。
 - 录音前请确认已获得所有参与者同意，并遵守当地法律与组织规定。
 

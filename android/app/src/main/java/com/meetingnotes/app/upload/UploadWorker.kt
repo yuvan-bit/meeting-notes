@@ -64,9 +64,14 @@ class UploadWorker(
                     sha256 = wholeSha,
                     durationS = recording.durationMs / 1000.0,
                     clientUploadId = recording.id,
+                    recordingTimeline = recording.recordingTimeline,
                 )
             )
+            container.recordings.markServerCreated(recordingId, created.recordingId)
             if (created.status != "uploading") {
+                com.meetingnotes.app.course.LocalClassificationBridge(
+                    container.recordingCourseAssociations, com.meetingnotes.app.data.OrganizationTransport(container.settings),
+                ).publishLock(recordingId, created.recordingId)
                 val complete = container.api.completeRecording(created.recordingId)
                 container.recordings.markUploaded(recordingId, created.recordingId, complete.jobId)
                 notifyDone(recording.title)
@@ -93,6 +98,9 @@ class UploadWorker(
                 Log.i(TAG, "上传完成 $done/${created.totalChunks} 段")
             }
 
+            com.meetingnotes.app.course.LocalClassificationBridge(
+                container.recordingCourseAssociations, com.meetingnotes.app.data.OrganizationTransport(container.settings),
+            ).publishLock(recordingId, created.recordingId)
             val complete = container.api.completeRecording(created.recordingId)
             container.recordings.markUploaded(recordingId, created.recordingId, complete.jobId)
             notifyDone(recording.title)
@@ -289,7 +297,7 @@ class UploadWorker(
             Notifications.uploadStatus(
                 applicationContext,
                 "录音已上传",
-                "$title 已进入电脑转写队列",
+                "$title 已进入转写处理队列",
             )
         }
     }

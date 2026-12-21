@@ -1,0 +1,1 @@
+Fix current lint errors ProduceStateDoesNotAssignValue in SemesterScreen.kt and SemesterTimetable.kt. Use remembered state + LaunchedEffect if lint cannot see loop assignments. Do not suppress. Own those two files. No Gradle. Update execution-account record.

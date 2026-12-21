@@ -21,7 +21,7 @@ class PersonalRulesTest {
 
     @Test fun groupAndDirect() {
         assertTrue(decide("明天能把表发我吗", Identity(direct = true))!!.confirmed)
-        assertFalse(decide("你帮我拿一下")!!.confirmed)
+        assertNull(decide("你帮我拿一下"))
         assertTrue(decide("@小茗 请确认参加")!!.confirmed)
         assertNull(decide("@小茗同学 请确认参加"))
         assertNull(decide("@小张 请代表大家提交"))
@@ -29,9 +29,9 @@ class PersonalRulesTest {
         assertTrue(decide("全班每人选一场")!!.confirmed)
         assertTrue(decide("已提交，请你确认一下", Identity(direct = true))!!.confirmed)
         assertTrue(decide("第二组组长请确认", Identity(groups = listOf("第二组", "第二组组长")))!!.confirmed)
-        assertFalse(decide("有人愿意报名吗")!!.confirmed)
+        assertNull(decide("有人愿意报名吗"))
         assertFalse(decide("第二组组长请确认")!!.confirmed)
-        assertFalse(decide("引用“@小茗 请确认”")!!.confirmed)
+        assertNull(decide("引用“@小茗 请确认”"))
         assertNull(decide("我交了"))
         assertNull(decide("我来订车"))
         assertTrue(PersonalRules.evaluate(msg.copy(sender = "小茗", text = "我来订车"), profile, emptyList(), zone)!!.confirmed)
@@ -47,11 +47,17 @@ class PersonalRulesTest {
         val revised = decide(change, items = listOf(task))!!
         assertEquals(task.id, revised.changeId)
         assertEquals("2026-12-15T08:00:00Z", revised.time.at)
-        listOf(listOf(task, task.copy(id = "b")), listOf(task.copy(status = "done")),
-            listOf(task.copy(manuallyEdited = true)), listOf(task.copy(lastCorrectionAt = now.plusSeconds(5).toString())), listOf(task.copy(localSenderHash = "different")),
-            listOf(task.copy(dueAt = "2026-12-16T07:00:00Z")), listOf(task.copy(sourceTitle = "另一群")),
-            listOf(task.copy(originalPostedAt = now.minusSeconds(10000).toString()))).forEach {
-            assertNull(decide(change, items = it)!!.changeId)
+        listOf(listOf(task, task.copy(id = "b")),
+            listOf(task.copy(lastCorrectionAt = now.plusSeconds(5).toString())),
+            listOf(task.copy(dueAt = "2026-12-16T07:00:00Z"))).forEach {
+            val review = decide(change, items = it)!!
+            assertNull(review.changeId)
+            assertFalse(review.confirmed)
+        }
+        listOf(task.copy(status = "done"), task.copy(manuallyEdited = true),
+            task.copy(localSenderHash = "different"), task.copy(sourceTitle = "另一群"),
+            task.copy(originalPostedAt = now.minusSeconds(10000).toString())).forEach {
+            assertNull(decide(change, items = listOf(it)))
         }
         assertFalse(decide("刚才那份不用交", items = listOf(task))!!.confirmed)
         assertFalse(decide("改到 B302", items = listOf(task))!!.confirmed)

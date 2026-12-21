@@ -1,6 +1,9 @@
 package com.meetingnotes.app.capture
 
 import android.content.ComponentName
+import android.app.Notification
+import android.graphics.Bitmap
+import android.net.Uri
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.meetingnotes.app.MeetingApp
@@ -76,6 +79,7 @@ class ChatNotificationListener : NotificationListenerService() {
                     raw,
                     container.chatSources.snapshot(), extras, received,
                     maxOf(since, received - CaptureBuffer.TTL_MS),
+                    allowStableSourceIds = container.chatSources.hasFreshRemoteSnapshot(received),
                 )
             }.getOrElse { buffer.markFailure(); return@launch }
             if (result.messages.isEmpty()) {
@@ -83,10 +87,39 @@ class ChatNotificationListener : NotificationListenerService() {
                 return@launch
             }
             if (result.hiddenDetail) buffer.markIgnored("hidden_detail")
+            val captured = result.messages.flatMap { message ->
+                if (!Regex("^(?:\\[图片\\]|\\[Image\\]|图片)$", RegexOption.IGNORE_CASE).matches(message.text.trim())) {
+                    return@flatMap listOf(message)
+                }
+                // Only data attached to the accepted, allowlisted message is considered.
+                // Large icons are often contact avatars and must never be treated as content.
+                val image = raw.messages.singleOrNull { entry ->
+                    entry.imageUri != null && entry.sender == message.sender &&
+                        (entry.timestampMs == null || entry.timestampMs <= 0 ||
+                            runCatching { java.time.Instant.ofEpochMilli(entry.timestampMs).toString() == message.postedAt }.getOrDefault(false))
+                }?.imageUri
+                val recognized = try {
+                    when {
+                        image != null -> recognizeChatImage(app, Uri.parse(image))
+                        NotificationParser.canUseBigPicture(raw, result.messages) -> {
+                            @Suppress("DEPRECATION")
+                            val picture = notification.notification.extras.getParcelable<Bitmap>(Notification.EXTRA_PICTURE)
+                            picture?.let { recognizeChatBitmap(app, it) }
+                        }
+                        else -> null
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { null }
+                if (recognized == null) {
+                    buffer.markIgnored("hidden_detail")
+                    listOf(message)
+                } else ocrMessages(message, recognized.rows, recognized.confidence)
+            }
             val window = if (raw.messages.isEmpty() && raw.postTime > 0) {
                 NotificationWindow(ChatText.hash(raw.key + "\u0000" + result.messages.first().title), raw.postTime)
             } else null
-            val fresh = runCatching { buffer.accept(result.messages, window, settings.deviceKind != "capture") }
+            if (!settings.isPaired || !settings.chatCaptureEnabled || settings.chatCaptureEnabledSinceMs != since) return@launch
+            val fresh = runCatching { buffer.accept(captured, window, settings.deviceKind != "capture") }
                 .getOrElse { return@launch }
             if (fresh.isEmpty()) return@launch
             LocalCheckWorker.checkNow(app)

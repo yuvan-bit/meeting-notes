@@ -310,7 +310,7 @@ def test_offline_processing_keeps_result_for_later_upload(
         monkeypatch.setattr(agent.client, "upload_result", offline_upload)
         assert agent.tick(force=True) == "processed"
 
-        # 本地已处理，结果留在 outbox；服务器任务仍是 queued，不消耗尝试次数
+        # 本地已处理，结果留在 outbox；发布前已领取租约，重试复用当前尝试。
         assert any(agent_module.OUTBOX_DIR.iterdir())
         assert not any(agent_module.PREFETCH_DIR.iterdir())
         notes = httpx.get(
@@ -318,7 +318,7 @@ def test_offline_processing_keeps_result_for_later_upload(
         ).json()
         assert notes["total"] == 0
         health = httpx.get(f"{base_url}/health", timeout=10).json()
-        assert health["queue"]["queued"] == 1
+        assert health["queue"]["leased"] == 1
 
         monkeypatch.setattr(agent.client, "upload_result", original_upload)
         assert agent.flush_outbox() == 0

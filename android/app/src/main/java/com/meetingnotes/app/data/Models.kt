@@ -11,7 +11,10 @@ data class PairResponse(
     val role: String,
     @SerialName("device_kind") val deviceKind: String = "main",
     @SerialName("digest_enabled") val digestEnabled: Boolean = true,
-)
+    @SerialName("user_id") val userId: String = LEGACY_USER_ID,
+) {
+    init { UserIdValidation.requireAllowed(userId) }
+}
 
 @Serializable
 data class MeResponse(
@@ -22,7 +25,10 @@ data class MeResponse(
     @SerialName("device_kind") val deviceKind: String = "main",
     @SerialName("digest_enabled") val digestEnabled: Boolean = true,
     @SerialName("capture_enabled") val captureEnabled: Boolean = true,
-)
+    @SerialName("user_id") val userId: String = LEGACY_USER_ID,
+) {
+    init { UserIdValidation.requireAllowed(userId) }
+}
 
 @Serializable
 data class NoteFile(
@@ -91,6 +97,7 @@ data class RecordingCreateRequest(
     val sha256: String,
     @SerialName("duration_s") val durationS: Double?,
     @SerialName("client_upload_id") val clientUploadId: String,
+    @SerialName("recording_timeline") val recordingTimeline: RecordingTimeline? = null,
 )
 
 @Serializable
@@ -153,6 +160,7 @@ data class LocalRecording(
     @SerialName("server_recording_id") val serverRecordingId: String? = null,
     @SerialName("job_id") val jobId: String? = null,
     val error: String? = null,
+    @SerialName("recording_timeline") val recordingTimeline: RecordingTimeline? = null,
 ) {
     companion object {
         const val STATUS_RECORDED = "recorded"

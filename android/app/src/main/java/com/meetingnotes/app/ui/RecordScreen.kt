@@ -1,16 +1,27 @@
 package com.meetingnotes.app.ui
 
+import com.meetingnotes.app.ui.theme.AdaptiveShape
+import com.meetingnotes.app.ui.theme.LocalCutawayUi
+import com.meetingnotes.app.ui.cutaway.CutawayRecordContent
+
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -30,6 +42,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -52,12 +65,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.meetingnotes.app.MeetingApp
+import com.meetingnotes.app.R
 import com.meetingnotes.app.data.LocalRecording
+import com.meetingnotes.app.course.RecordingCourseAssociationDialog
 import com.meetingnotes.app.recording.RecordingService
 import com.meetingnotes.app.upload.UploadScheduler
 import com.meetingnotes.app.util.formatBytes
@@ -78,6 +99,11 @@ fun RecordScreen() {
     var title by rememberSaveable { mutableStateOf("") }
     var contentType by rememberSaveable { mutableStateOf("auto") }
     var notice by remember { mutableStateOf<String?>(null) }
+    var confirmStartWithoutNotifications by rememberSaveable { mutableStateOf(false) }
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+    var processingRecording by remember { mutableStateOf<LocalRecording?>(null) }
+    var courseRecording by remember { mutableStateOf<LocalRecording?>(null) }
+    var cloudRecording by remember { mutableStateOf<LocalRecording?>(null) }
 
     LaunchedEffect(recordingState.error) {
         val message = recordingState.error
@@ -94,23 +120,48 @@ fun RecordScreen() {
         }
     }
 
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { }
-
-    val beginRecording: () -> Unit = {
+    val startRecording: (notificationGranted: Boolean) -> Unit = { notificationGranted ->
         val finalTitle = title.trim().ifBlank {
             "未命名录音 " + SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date())
         }
-        if (Build.VERSION.SDK_INT >= 33 &&
+        RecordingService.start(context, finalTitle, contentType)
+        if (Build.VERSION.SDK_INT >= 33 && !notificationGranted) {
+            notice = "录音已开始，但通知权限未开启；切到后台或锁屏后，录音状态可能不易查看。可在系统设置中开启通知。"
+        }
+    }
+
+    val openNotificationSettings: () -> Unit = {
+        confirmStartWithoutNotifications = false
+        notice = "在系统设置中开启通知后，返回此页再点开始录音。"
+        val packageUri = Uri.fromParts("package", context.packageName, null)
+        val settingsIntent = if (Build.VERSION.SDK_INT >= 26) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)
+        }
+        runCatching { context.startActivity(settingsIntent) }
+            .recoverCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)) }
+            .onFailure { notice = "无法打开通知设置，请在系统设置的应用权限中查找本应用。" }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startRecording(true) else confirmStartWithoutNotifications = true
+    }
+
+    val beginRecording: () -> Unit = {
+        val notificationsGranted = Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS,
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
+            ) == PackageManager.PERMISSION_GRANTED
+        if (!notificationsGranted) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            startRecording(true)
         }
-        RecordingService.start(context, finalTitle, contentType)
     }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
@@ -135,55 +186,77 @@ fun RecordScreen() {
         }
     }
 
-    val host = container.settings.serverUrl
-        .removePrefix("https://")
-        .removePrefix("http://")
-        .substringBefore('/')
+    if (confirmStartWithoutNotifications) {
+        AlertDialog(
+            onDismissRequest = {
+                confirmStartWithoutNotifications = false
+                notice = "未开启通知，录音尚未开始。你可以先到系统设置中开启通知。"
+            },
+            title = { Text("仍要开始录音吗？") },
+            text = { Text("没有通知权限时，录音仍可继续，但切到后台或锁屏后，录音状态可能不易查看。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmStartWithoutNotifications = false
+                    startRecording(false)
+                }) { Text("仍要录音") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    TextButton(onClick = openNotificationSettings) { Text("前往设置") }
+                    TextButton(onClick = {
+                        confirmStartWithoutNotifications = false
+                        notice = "未开启通知，录音尚未开始。"
+                    }) { Text("暂不录音") }
+                }
+            },
+        )
+    }
 
+    if (LocalCutawayUi.current) {
+        CutawayRecordContent(
+            state = recordingState,
+            recordings = recordings,
+            title = title,
+            onTitleChange = { title = it.take(80) },
+            contentType = contentType,
+            onContentTypeChange = { contentType = it },
+            notice = notice,
+            onDismissNotice = { notice = null },
+            onMainButton = onMainButton,
+            onPauseResume = {
+                if (recordingState.paused) RecordingService.resume(context)
+                else RecordingService.pause(context)
+            },
+            onDiscard = { confirmDiscard = true },
+            onProcessingDetails = { processingRecording = it },
+            onCourseAssociation = { courseRecording = it },
+            onCloudClassification = { cloudRecording = it },
+            onRetry = { recording ->
+                container.recordings.markRetry(recording.id, "")
+                UploadScheduler.enqueue(context, recording.id, replace = true)
+            },
+        )
+    } else {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 17.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(11.dp),
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text("现场记录 · 01", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
-                    Text("录音", style = MaterialTheme.typography.headlineLarge)
-                    Text(
-                        "声音留在手机，转写交给电脑",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                ) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                if (maxWidth < 400.dp || LocalDensity.current.fontScale >= 1.3f) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        RecordingPageHeading()
+                        LocalRecordingStorageBadge()
+                    }
+                } else {
                     Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .background(Color(0xFF2E9E5B), CircleShape)
-                        )
-                        Spacer(Modifier.size(6.dp))
-                        Column {
-                            Text("工作站", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            Text(
-                                host.ifBlank { "已配置" },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                        RecordingPageHeading(Modifier.weight(1f))
+                        LocalRecordingStorageBadge()
                     }
                 }
             }
@@ -192,7 +265,7 @@ fun RecordScreen() {
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(24.dp),
+                shape = AdaptiveShape(RoundedCornerShape(24.dp)),
                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
             ) {
                 Column(
@@ -219,7 +292,10 @@ fun RecordScreen() {
                         enabled = !recordingState.active,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         listOf(
                             "auto" to "自动识别",
                             "meeting" to "会议",
@@ -242,7 +318,18 @@ fun RecordScreen() {
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(
-                                modifier = Modifier.size(132.dp).background(
+                                modifier = Modifier
+                                    .size(132.dp)
+                                    .clickable(role = Role.Button, onClick = onMainButton)
+                                    .semantics {
+                                        contentDescription = if (recordingState.active) "停止录音" else "开始录音"
+                                        stateDescription = when {
+                                            recordingState.paused -> "录音已暂停"
+                                            recordingState.active -> "正在录音"
+                                            else -> "未开始录音"
+                                        }
+                                    }
+                                    .background(
                                     if (recordingState.active) MaterialTheme.colorScheme.errorContainer
                                     else MaterialTheme.colorScheme.primaryContainer,
                                     CircleShape,
@@ -254,12 +341,12 @@ fun RecordScreen() {
                                         if (recordingState.active) MaterialTheme.colorScheme.error
                                         else MaterialTheme.colorScheme.primary,
                                         CircleShape,
-                                    ).clickable { onMainButton() },
+                                    ),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
                                         imageVector = if (recordingState.active) Icons.Filled.Stop else Icons.Filled.Mic,
-                                        contentDescription = if (recordingState.active) "停止录音" else "开始录音",
+                                        contentDescription = null,
                                         tint = Color.White,
                                         modifier = Modifier.size(44.dp),
                                     )
@@ -309,7 +396,7 @@ fun RecordScreen() {
                                         Spacer(Modifier.size(4.dp))
                                         Text(if (recordingState.paused) "继续录音" else "暂停录音")
                                     }
-                                    TextButton(onClick = { RecordingService.cancel(context) }) {
+                                        TextButton(onClick = { confirmDiscard = true }) {
                                         Text("放弃本次录音", color = MaterialTheme.colorScheme.error)
                                     }
                                 }
@@ -395,6 +482,9 @@ fun RecordScreen() {
             items(sorted, key = { it.id }) { recording ->
                 RecordingCard(
                     recording = recording,
+                    onProcessingDetails = { processingRecording = recording },
+                    onCourseAssociation = { courseRecording = recording },
+                    onCloudClassification = { cloudRecording = recording },
                     onRetry = {
                         container.recordings.markRetry(recording.id, "")
                         UploadScheduler.enqueue(context, recording.id, replace = true)
@@ -405,17 +495,103 @@ fun RecordScreen() {
 
         item {
             Text(
-                "音频上传后由家中电脑在长时间空闲时自动拉取并转写；完成后可在“笔记”中查看。服务器仅保留最近 5GB 音频，笔记永久保存。",
+                "音频上传后进入处理队列，完成后可在“笔记”中查看。处理时间取决于已配置服务的可用情况；音频保留与存储空间以服务器实际设置为准。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 12.dp),
             )
         }
     }
+    }
+    courseRecording?.let { recording ->
+        RecordingCourseAssociationDialog(
+            recording, container.semesterLocalStore, container.recordingCourseAssociations,
+            onClose = { courseRecording = null },
+        )
+    }
+    cloudRecording?.let { recording ->
+        CloudClassificationDialog(recording,
+            onClose = { cloudRecording = null },
+            onOpenLocal = { cloudRecording = null; courseRecording = recording },
+        )
+    }
+    processingRecording?.let { recording ->
+        val serverId = recording.serverRecordingId
+        if (!serverId.isNullOrBlank()) {
+            ProcessingDialog(
+                api = container.api,
+                recordingId = serverId,
+                title = recording.title,
+                onDismiss = { processingRecording = null },
+            )
+        }
+    }
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text("放弃这段录音？") },
+            text = { Text("当前录音将被删除，已保存的其他录音不会受影响。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDiscard = false
+                    RecordingService.cancel(context)
+                }) { Text("放弃录音", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDiscard = false }) { Text("继续录音") }
+            },
+        )
+    }
 }
 
 @Composable
-private fun RecordingCard(recording: LocalRecording, onRetry: () -> Unit) {
+private fun RecordingPageHeading(modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text("${stringResource(R.string.app_name)} · 现场记录", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+        Text("录音", style = MaterialTheme.typography.headlineLarge)
+        Text(
+            "随手记录声音，整理日常思绪",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun LocalRecordingStorageBadge() {
+    Surface(
+        shape = AdaptiveShape(RoundedCornerShape(50)),
+        color = MaterialTheme.colorScheme.primaryContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(7.dp).background(Color(0xFF2E9E5B), CircleShape))
+            Spacer(Modifier.size(6.dp))
+            Column {
+                Text("录音保存", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                Text(
+                    "优先保存在本机",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+private fun RecordingCard(
+    recording: LocalRecording,
+    onProcessingDetails: () -> Unit,
+    onCourseAssociation: () -> Unit,
+    onCloudClassification: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    val canViewProcessing = recording.status == LocalRecording.STATUS_UPLOADED &&
+        !recording.serverRecordingId.isNullOrBlank()
     val date = remember(recording.createdAtMs) {
         SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(recording.createdAtMs))
     }
@@ -423,8 +599,9 @@ private fun RecordingCard(recording: LocalRecording, onRetry: () -> Unit) {
         runCatching { File(recording.filePath).length() }.getOrDefault(0L)
     }
     Card(
+        modifier = if (canViewProcessing) Modifier.clickable(role = Role.Button, onClick = onProcessingDetails) else Modifier,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(18.dp),
+        shape = AdaptiveShape(RoundedCornerShape(18.dp)),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
@@ -444,6 +621,14 @@ private fun RecordingCard(recording: LocalRecording, onRetry: () -> Unit) {
                 }
                 StatusBadge(recording.status)
             }
+            if (canViewProcessing) {
+                Text(
+                    "点按查看转写与总结进度",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
             if (!recording.error.isNullOrBlank()) {
                 Text(
                     recording.error,
@@ -451,6 +636,10 @@ private fun RecordingCard(recording: LocalRecording, onRetry: () -> Unit) {
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(top = 6.dp),
                 )
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onCourseAssociation) { Text("本机课程归类") }
+                if (!recording.serverRecordingId.isNullOrBlank()) TextButton(onClick = onCloudClassification) { Text("云端分类") }
             }
             if (recording.status == LocalRecording.STATUS_FAILED ||
                 (recording.status == LocalRecording.STATUS_RECORDED && !recording.error.isNullOrBlank())
@@ -481,7 +670,7 @@ private fun StatusBadge(status: String) {
         )
         else -> Triple("待上传", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    Surface(shape = RoundedCornerShape(50), color = background) {
+    Surface(shape = AdaptiveShape(RoundedCornerShape(50)), color = background) {
         Text(
             label,
             style = MaterialTheme.typography.labelSmall,

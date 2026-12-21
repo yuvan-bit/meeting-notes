@@ -24,9 +24,11 @@ import com.meetingnotes.app.MeetingApp
 import com.meetingnotes.app.Notifications
 import com.meetingnotes.app.R
 import com.meetingnotes.app.data.LocalRecording
+import com.meetingnotes.app.data.RecordingTimeline
 import com.meetingnotes.app.upload.UploadScheduler
 import com.meetingnotes.app.util.formatDuration
 import java.io.File
+import java.time.ZoneId
 import java.util.UUID
 
 class RecordingService : Service() {
@@ -34,9 +36,10 @@ class RecordingService : Service() {
     private val signal = SignalMonitor()
     private var recorder: MediaRecorder? = null
     private var outputFile: File? = null
+    private var recordingId = ""
     private var startedAtEpoch = 0L
-    private var accumulatedMs = 0L
-    private var segmentStartedElapsed = 0L
+    private var timeline: RecordingTimelineTracker? = null
+    private var lastCheckpointElapsed = 0L
     private var paused = false
     private var title = ""
     private var contentType = "auto"
@@ -49,6 +52,7 @@ class RecordingService : Service() {
                 val elapsed = elapsedMs()
                 val peak = if (paused) null else runCatching { recorder?.maxAmplitude }.getOrNull()
                 container.recordingController.tick(elapsed, signal.sample(elapsed, peak))
+                if (SystemClock.elapsedRealtime() - lastCheckpointElapsed >= 5_000L) checkpointOrNotice()
                 updateNotification()
                 handler.postDelayed(this, 1000)
             }
@@ -57,12 +61,27 @@ class RecordingService : Service() {
 
     private val container get() = (application as MeetingApp).container
 
-    private fun elapsedMs(): Long =
-        if (paused) {
-            accumulatedMs
-        } else {
-            accumulatedMs + (SystemClock.elapsedRealtime() - segmentStartedElapsed)
+    private fun elapsedMs(): Long = timeline?.durationMs(SystemClock.elapsedRealtime()) ?: 0L
+
+    private fun localRecording(duration: Long, timing: RecordingTimeline?) = LocalRecording(
+        id = recordingId, title = title, contentType = contentType,
+        filePath = requireNotNull(outputFile).absolutePath, durationMs = duration,
+        createdAtMs = startedAtEpoch, recordingTimeline = timing,
+    )
+
+    private fun checkpoint() {
+        val current = timeline ?: return
+        val elapsed = SystemClock.elapsedRealtime()
+        val timing = current.checkpoint(System.currentTimeMillis(), elapsed)
+        container.recordings.checkpoint(localRecording(current.durationMs(elapsed), timing))
+        lastCheckpointElapsed = elapsed
+    }
+
+    private fun checkpointOrNotice() {
+        runCatching { checkpoint() }.onFailure {
+            container.recordingController.setNotice("录音时间信息暂未保存，请检查存储空间")
         }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -79,11 +98,17 @@ class RecordingService : Service() {
     }
 
     private fun startRecording(intent: Intent) {
+        if (!container.settings.isPaired) {
+            container.recordingController.setError("请先联网登录，再开始录音")
+            stopSelf()
+            return
+        }
         title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "未命名录音" }
         contentType = intent.getStringExtra(EXTRA_TYPE) ?: "auto"
+        recordingId = UUID.randomUUID().toString()
         startedAtEpoch = System.currentTimeMillis()
-        segmentStartedElapsed = SystemClock.elapsedRealtime()
-        accumulatedMs = 0L
+        timeline = null
+        lastCheckpointElapsed = 0L
         paused = false
 
         val directory = File(filesDir, "recordings").apply { mkdirs() }
@@ -110,12 +135,20 @@ class RecordingService : Service() {
                 prepare()
                 start()
             }
+            // Observe the successful capture start, after prepare/start latency.
+            startedAtEpoch = System.currentTimeMillis()
+            val captureElapsed = SystemClock.elapsedRealtime()
+            timeline = RecordingTimelineTracker(startedAtEpoch, captureElapsed, ZoneId.systemDefault().id,
+                container.recordingClock.capture(startedAtEpoch,captureElapsed))
+            checkpoint()
             acquireWakeLock()
             container.recordingController.started(title, contentType, startedAtEpoch)
             handler.post(ticker)
         } catch (e: Exception) {
             runCatching { recorder?.release() }
             recorder = null
+            timeline = null
+            container.recordings.clearActive(recordingId)
             file.delete()
             cleanup()
             container.recordingController.setError("无法开始录音：${e.message ?: "未知错误"}")
@@ -130,7 +163,9 @@ class RecordingService : Service() {
             stopSelf()
             return
         }
-        val duration = elapsedMs()
+        val endWall = System.currentTimeMillis()
+        val endElapsed = SystemClock.elapsedRealtime()
+        val duration = timeline?.durationMs(endElapsed) ?: 0L
         val file = outputFile
         var saved = false
         try {
@@ -140,31 +175,34 @@ class RecordingService : Service() {
             }
             activeRecorder.stop()
             if (!cancelled && file != null && file.length() > 0) {
-                val recording = LocalRecording(
-                    id = UUID.randomUUID().toString(),
-                    title = title,
-                    contentType = contentType,
-                    filePath = file.absolutePath,
-                    durationMs = duration,
-                    createdAtMs = startedAtEpoch,
-                    status = LocalRecording.STATUS_RECORDED,
-                )
+                val recording = localRecording(duration, timeline?.finish(endWall, endElapsed, interrupted = false))
                 container.recordings.add(recording)
                 saved = true
                 runCatching { UploadScheduler.enqueue(this, recording.id) }.onFailure {
                     container.recordingController.setNotice("录音已保存，稍后重新尝试上传")
                 }
             }
-        } catch (e: RuntimeException) {
+        } catch (e: Exception) {
             if (!cancelled) {
-                container.recordingController.setError("录音时间过短或编码失败，本次未保存")
+                container.recordingController.setError("录音未正常结束，已保留本机文件，请检查后重试")
+                if (!saved && file != null && file.length() > 0) {
+                    runCatching {
+                        val timing = timeline?.checkpoint(endWall, endElapsed)?.copy(interrupted = true)
+                        container.recordings.add(localRecording(duration, timing).copy(
+                            status = LocalRecording.STATUS_FAILED,
+                            error = "录音异常结束，结束时间未知，请检查录音后重试上传",
+                        ))
+                    }
+                }
             }
         } finally {
             runCatching { activeRecorder.release() }
             recorder = null
+            timeline = null
             paused = false
-            if (cancelled || !saved) {
+            if (cancelled || file?.length() == 0L) {
                 file?.delete()
+                container.recordings.clearActive(recordingId)
             }
             finishService()
         }
@@ -173,21 +211,25 @@ class RecordingService : Service() {
     private fun pauseRecording() {
         val active = recorder ?: return
         if (paused) return
-        val elapsed = elapsedMs()
         try {
             active.pause()
         } catch (e: RuntimeException) {
             container.recordingController.setNotice("此设备暂不支持暂停录音，已继续录制")
             return
         }
-        accumulatedMs = elapsed
+        timeline?.pause(System.currentTimeMillis(), SystemClock.elapsedRealtime())
         paused = true
         releaseWakeLock()
-        container.recordingController.setPaused(true, accumulatedMs)
+        checkpointOrNotice()
+        container.recordingController.setPaused(true, elapsedMs())
         updateNotification()
     }
 
     private fun resumeRecording() {
+        if (!container.settings.isPaired) {
+            container.recordingController.setNotice("登录已失效，请重新联网登录；当前录音可停止并保留")
+            return
+        }
         val active = recorder ?: return
         if (!paused) return
         try {
@@ -196,10 +238,11 @@ class RecordingService : Service() {
             container.recordingController.setNotice("恢复录音失败，请停止后重新录制")
             return
         }
-        segmentStartedElapsed = SystemClock.elapsedRealtime()
+        timeline?.resume(System.currentTimeMillis(), SystemClock.elapsedRealtime())
         paused = false
         acquireWakeLock()
-        container.recordingController.setPaused(false, accumulatedMs)
+        checkpointOrNotice()
+        container.recordingController.setPaused(false, elapsedMs())
         updateNotification()
     }
 
@@ -214,30 +257,31 @@ class RecordingService : Service() {
     override fun onDestroy() {
         val active = recorder
         if (active != null) {
-            val duration = elapsedMs()
+            val endWall = System.currentTimeMillis()
+            val endElapsed = SystemClock.elapsedRealtime()
+            val duration = timeline?.durationMs(endElapsed) ?: 0L
             if (paused) {
                 runCatching { active.resume() }
                 paused = false
             }
-            runCatching { active.stop() }
+            val stopped = runCatching { active.stop() }.isSuccess
             runCatching { active.release() }
             recorder = null
             paused = false
             val file = outputFile
             if (file != null && file.length() > 0) {
-                val recording = LocalRecording(
-                    id = UUID.randomUUID().toString(),
-                    title = title,
-                    contentType = contentType,
-                    filePath = file.absolutePath,
-                    durationMs = duration,
-                    createdAtMs = startedAtEpoch,
-                    status = LocalRecording.STATUS_RECORDED,
-                    error = "录音被系统中断，已保存到本地",
+                val timing = if (stopped) timeline?.finish(endWall, endElapsed, interrupted = true) else
+                    timeline?.checkpoint(endWall, endElapsed)?.copy(interrupted = true)
+                val recording = localRecording(duration, timing).copy(
+                    status = if (stopped) LocalRecording.STATUS_RECORDED else LocalRecording.STATUS_FAILED,
+                    error = if (stopped) "录音被系统中断，已保存到本地" else "录音异常结束，请检查录音后重试上传",
                 )
-                container.recordings.add(recording)
-                UploadScheduler.enqueue(this, recording.id)
+                runCatching {
+                    container.recordings.add(recording)
+                    if (stopped) UploadScheduler.enqueue(this, recording.id)
+                }
             }
+            timeline = null
             container.recordingController.finished()
         }
         handler.removeCallbacks(ticker)

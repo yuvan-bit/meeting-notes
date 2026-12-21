@@ -18,13 +18,15 @@ object NotificationParserAndroid {
             @Suppress("DEPRECATION")
             val entries = extras.getParcelableArray(key)
             Notification.MessagingStyle.Message.getMessagesFromBundleArray(entries ?: emptyArray()).map {
-                RawMessage(it.senderPerson?.name?.toString(), it.text?.toString().orEmpty(), it.timestamp)
+                RawMessage(it.senderPerson?.name?.toString(), it.text?.toString().orEmpty(), it.timestamp,
+                    it.dataUri?.takeIf { uri -> it.dataMimeType?.startsWith("image/") == true && uri.scheme == "content" }?.toString())
             }
         }.getOrNull() else null
         val messages = entriesFor(Notification.EXTRA_MESSAGES)?.takeIf { it.isNotEmpty() } ?: runCatching {
             NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
                 ?.messages.orEmpty().map {
-                    RawMessage(it.person?.name?.toString(), it.text?.toString().orEmpty(), it.timestamp)
+                    RawMessage(it.person?.name?.toString(), it.text?.toString().orEmpty(), it.timestamp,
+                        it.dataUri?.takeIf { uri -> it.dataMimeType?.startsWith("image/") == true && uri.scheme == "content" }?.toString())
                 }
         }.getOrDefault(emptyList())
         return RawNotification(

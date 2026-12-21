@@ -13,13 +13,40 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import java.io.File
+import java.io.IOException
 import java.time.Instant
+import java.time.ZoneId
 import java.util.UUID
+import com.meetingnotes.app.personal.ProminencePlan
 
-class TodoStore(context: Context) {
+internal interface TodoPersistence {
+    fun read(): String?
+    fun write(value: String)
+}
 
-    private val file = File(context.filesDir, "todos.json")
+private class AtomicTodoPersistence(private val file: File) : TodoPersistence {
     private val atomic = android.util.AtomicFile(file)
+    override fun read(): String? {
+        if (!file.exists() && !File(file.path + ".bak").exists()) return null
+        return atomic.openRead().use { it.readBytes().decodeToString(throwOnInvalidSequence = true) }
+    }
+    override fun write(value: String) {
+        val stream = atomic.startWrite()
+        try {
+            stream.write(value.toByteArray(Charsets.UTF_8))
+            stream.fd.sync()
+            atomic.finishWrite(stream)
+        } catch (failure: Exception) {
+            atomic.failWrite(stream)
+            throw failure
+        }
+        if (read() != value) throw IOException("Todo atomic write could not be verified")
+    }
+}
+
+class TodoStore internal constructor(private val persistence: TodoPersistence) {
+    constructor(context: Context) : this(AtomicTodoPersistence(File(context.filesDir, "todos.json")))
+
     private val json = Json {
         ignoreUnknownKeys = true
         prettyPrint = true
@@ -31,6 +58,8 @@ class TodoStore(context: Context) {
         encodeDefaults = false
         explicitNulls = false
     }
+    private val _storageIssue = MutableStateFlow<String?>(null)
+    val storageIssue: StateFlow<String?> = _storageIssue.asStateFlow()
     private val _state = MutableStateFlow(load())
     val state: StateFlow<TodoStoreState> = _state.asStateFlow()
 
@@ -42,8 +71,13 @@ class TodoStore(context: Context) {
 
     fun lastSyncAt(): String? = _state.value.lastSyncAt
 
+    internal fun requireHealthy() {
+        _storageIssue.value?.let { throw IOException(it) }
+    }
+
     @Synchronized
     fun applySync(page: TodoPage, full: Boolean) {
+        expireProminence()
         val deleted = page.deletedIds.toSet()
         val pendingIds = _state.value.pendingOps.mapNotNull { it.todoId }.toSet()
         val localSources = _state.value.items.filter { it.id in pendingIds && it.id.startsWith("local_") }
@@ -71,6 +105,7 @@ class TodoStore(context: Context) {
             pendingOps = _state.value.pendingOps.filterNot { it.todoId in deleted },
             deletedIds = (_state.value.deletedIds + deleted).distinct().takeLast(1000),
         ))
+        expireProminence()
     }
 
     @Synchronized
@@ -84,6 +119,8 @@ class TodoStore(context: Context) {
         priority: String = "normal",
         origin: com.meetingnotes.app.data.chat.CapturedMessage? = null,
         confirmed: Boolean = true,
+        ownershipEvidence: String? = null,
+        dueTimezone: String? = if (dueDate != null && dueAt == null) ZoneId.systemDefault().id else null,
     ): TodoItem {
         val now = Instant.now().toString()
         val localId = "local_" + UUID.randomUUID().toString().replace("-", "").take(20)
@@ -93,6 +130,7 @@ class TodoStore(context: Context) {
             detail = detail.trim(),
             dueAt = dueAt,
             dueDate = dueDate,
+            dueTimezone = dueTimezone,
             dueText = dueText,
             duePrecision = duePrecision,
             priority = priority,
@@ -105,6 +143,7 @@ class TodoStore(context: Context) {
             assignee = if (confirmed) "me" else "unknown",
             forMe = confirmed,
             ownerConfidence = if (confirmed) 1.0 else 0.4,
+            localOwnershipEvidence = ownershipEvidence,
             createdAt = now,
             updatedAt = now,
         )
@@ -117,6 +156,7 @@ class TodoStore(context: Context) {
             detail = item.detail,
             dueAt = dueAt,
             dueDate = dueDate,
+            dueTimezone = dueTimezone,
             dueText = dueText,
             duePrecision = duePrecision,
             priority = priority,
@@ -136,6 +176,7 @@ class TodoStore(context: Context) {
 
     @Synchronized
     fun localUpdate(id: String, request: TodoUpdateRequest) {
+        expireProminence()
         val current = _state.value.items.firstOrNull { it.id == id } ?: return
         val now = Instant.now().toString()
         val updated = applyUpdate(current, request, now).copy(manuallyEdited = true)
@@ -164,13 +205,16 @@ class TodoStore(context: Context) {
         sourceClientMsgId: String? = null,
         correction: String? = null,
         correctionAt: String? = null,
+        dueTimezone: String? = if (dueDate != null && dueAt == null) ZoneId.systemDefault().id else null,
     ) {
+        expireProminence()
         val current = _state.value.items.firstOrNull { it.id == id } ?: return
         val now = Instant.now().toString()
         val body = buildJsonObject {
             if (sourceClientMsgId != null) put("source_client_msg_id", JsonPrimitive(sourceClientMsgId))
             put("due_at", dueAt?.let { JsonPrimitive(it) } ?: JsonNull)
             put("due_date", dueDate?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("due_timezone", dueTimezone?.let { JsonPrimitive(it) } ?: JsonNull)
             put("due_text", JsonPrimitive(dueText))
             put("due_precision", JsonPrimitive(duePrecision))
             put("due_inferred", JsonPrimitive(dueInferred))
@@ -183,6 +227,7 @@ class TodoStore(context: Context) {
                     it.copy(
                         dueAt = dueAt,
                         dueDate = dueDate,
+                        dueTimezone = dueTimezone,
                         dueText = dueText,
                         duePrecision = duePrecision,
                         sourceClientMsgIds = it.sourceClientMsgIds + listOfNotNull(sourceClientMsgId),
@@ -205,7 +250,8 @@ class TodoStore(context: Context) {
         val current = _state.value.items.firstOrNull { it.id == id } ?: return
         val now = Instant.now().toString()
         val updated = when (type) {
-            "complete" -> current.copy(status = "done", completedAt = now, updatedAt = now)
+            "complete" -> current.copy(status = "done", completedAt = now, updatedAt = now,
+                prominenceCancelledAt = current.prominenceCancelledAt ?: now)
             "reopen" -> current.copy(status = "open", completedAt = null, updatedAt = now)
             "dismiss" -> current.copy(status = "dismissed", updatedAt = now)
             "delete" -> current.copy(deletedAt = now, updatedAt = now)
@@ -218,20 +264,42 @@ class TodoStore(context: Context) {
         ))
     }
 
+    /** Cancelling emphasis never completes or deletes the task. The tombstone is monotonic. */
+    @Synchronized
+    fun cancelProminence(id: String) {
+        val current = _state.value.items.firstOrNull { it.id == id } ?: return
+        if (current.prominenceCancelledAt != null || current.prominenceStartedAt == null) return
+        commit(_state.value.stopProminence(setOf(id), Instant.now()))
+    }
+
+    /** Persist elapsed windows before a later edit or remote revision can extend them. */
+    @Synchronized
+    fun expireProminence(now: Instant = Instant.now()): Boolean {
+        if (_storageIssue.value != null) return false
+        val next = _state.value.expiredProminence(now)
+        if (next == _state.value) return false
+        commit(next)
+        return true
+    }
+
     @Synchronized
     fun acknowledge(op: TodoPendingOp, remote: TodoItem) {
+        expireProminence()
         commit(snapshot().acknowledged(op, remote))
+        expireProminence()
     }
 
     @Synchronized
     fun applyServerItem(remote: TodoItem) {
+        expireProminence()
         val index = _state.value.items.indexOfFirst { it.id == remote.id }
         val items = if (index < 0) {
             _state.value.items + remote
         } else {
-            _state.value.items.toMutableList().also { it[index] = remote }
+            _state.value.items.toMutableList().also { it[index] = remote.keepOrigin(it[index]) }
         }
         commit(_state.value.copy(items = items))
+        expireProminence()
     }
 
     @Synchronized
@@ -279,41 +347,76 @@ class TodoStore(context: Context) {
         ownerConfidence = request.ownerConfidence ?: item.ownerConfidence,
         dueAt = request.dueAt ?: item.dueAt,
         dueDate = request.dueDate ?: item.dueDate,
+        dueTimezone = request.dueTimezone ?: item.dueTimezone,
         dueText = request.dueText ?: item.dueText,
         duePrecision = request.duePrecision ?: item.duePrecision,
         dueInferred = request.dueInferred ?: item.dueInferred,
         priority = request.priority ?: item.priority,
         status = request.status ?: item.status,
         evidence = request.evidence ?: item.evidence,
+        prominenceCancelledAt = item.prominenceCancelledAt ?: request.prominenceCancelledAt,
         updatedAt = now,
     )
 
     private fun load(): TodoStoreState {
-        return runCatching {
-            json.decodeFromString<TodoStoreState>(atomic.openRead().bufferedReader().use { it.readText() })
-        }.getOrElse { TodoStoreState() }
+        return try {
+            persistence.read()?.let { raw ->
+                json.decodeFromString<TodoStoreState>(raw).also {
+                    check(it.version == 1 && it.items.all { item -> item.id.isNotBlank() } &&
+                        it.items.map { item -> item.id }.distinct().size == it.items.size)
+                }
+            } ?: TodoStoreState()
+        } catch (_: Exception) {
+            _storageIssue.value = "待办文件无法读取或已损坏，已保留原文件。本机待办写入与同步已暂停，请恢复文件后重启应用。"
+            TodoStoreState() // An unavailable view only; requireHealthy prevents saving it.
+        }
     }
 
     private fun commit(next: TodoStoreState) {
-        if (next == _state.value && file.exists()) return
-        val stream = atomic.startWrite()
+        requireHealthy()
+        if (next == _state.value) return
         try {
-            stream.write(json.encodeToString(next).toByteArray())
-            atomic.finishWrite(stream)
+            persistence.write(json.encodeToString(next))
             _state.value = next
         } catch (e: Exception) {
-            atomic.failWrite(stream)
-            throw e
+            val message = "待办保存未能确认，已停止后续覆盖。本机待办写入与同步已暂停，请检查存储后重启应用。"
+            _storageIssue.value = message
+            throw IOException(message, e)
         }
     }
 }
+
+/** One monotonic stop marker covers dismissal, completion, and natural expiry. */
+internal fun TodoStoreState.stopProminence(ids: Set<String>, now: Instant): TodoStoreState {
+    val stamp = now.toString()
+    val stopped = items.filter { it.id in ids && it.prominenceStartedAt != null && it.prominenceCancelledAt == null }
+    if (stopped.isEmpty()) return this
+    val byId = stopped.associateBy { it.id }
+    return copy(
+        items = items.map { if (it.id in byId) it.copy(prominenceCancelledAt = stamp, updatedAt = stamp) else it },
+        pendingOps = pendingOps + stopped.map { item ->
+            TodoPendingOp("update", item.id, buildJsonObject {
+                put("prominence_cancelled_at", JsonPrimitive(stamp))
+                put("client_updated_at", JsonPrimitive(item.updatedAt))
+            }, stamp)
+        },
+    )
+}
+
+internal fun TodoStoreState.expiredProminence(
+    now: Instant, zone: ZoneId = ZoneId.systemDefault(),
+): TodoStoreState = stopProminence(items.filter { ProminencePlan.expired(it, now, zone) }.map { it.id }.toSet(), now)
 
 private fun TodoItem.keepOrigin(local: TodoItem) = copy(
     sourceClientMsgIds = sourceClientMsgIds.ifEmpty { local.sourceClientMsgIds },
     sourceTitle = sourceTitle ?: local.sourceTitle, app = app ?: local.app,
     localSenderHash = local.localSenderHash, reminderKey = local.reminderKey,
     manuallyEdited = local.manuallyEdited, originalPostedAt = local.originalPostedAt,
+    localOwnershipEvidence = local.localOwnershipEvidence,
+    dueTimezone = dueTimezone ?: local.dueTimezone.takeIf { dueAt == local.dueAt && dueDate == local.dueDate },
     lastCorrectionAt = local.lastCorrectionAt,
+    prominenceStartedAt = prominenceStartedAt ?: local.prominenceStartedAt,
+    prominenceCancelledAt = prominenceCancelledAt ?: local.prominenceCancelledAt,
     latestCorrection = local.latestCorrection.takeIf { dueAt != null && runCatching {
         Instant.parse(dueAt) == Instant.parse(local.dueAt)
     }.getOrDefault(false) },

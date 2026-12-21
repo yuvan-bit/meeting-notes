@@ -24,13 +24,16 @@ class TodayWidget : AppWidgetProvider() {
             val manager = AppWidgetManager.getInstance(c)
             val ids = manager.getAppWidgetIds(ComponentName(c, TodayWidget::class.java))
             if (ids.isEmpty()) return
-            val next = ReminderPlan.next(items)
+            val storageIssue = (c.applicationContext as MeetingApp).container.todoStore.storageIssue.value
+            val next = if (storageIssue == null) ReminderPlan.next(items) else null
             val views = RemoteViews(c.packageName, R.layout.next_task)
             val whenText = next?.let { ReminderPlan.due(it) }?.let {
                 Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("M月d日 HH:mm"))
             } ?: next?.dueDate ?: next?.dueText.orEmpty()
-            views.setTextViewText(R.id.next_when, listOf("待办 · " + items.size, whenText).joinToString("   "))
-            views.setTextViewText(R.id.next_title, next?.title ?: "眼下没有要办的事")
+            views.setTextViewText(R.id.next_when, if (storageIssue == null)
+                listOf("待办 · " + items.size, whenText).joinToString("   ") else "待办 · 存储不可用")
+            views.setTextViewText(R.id.next_title, if (storageIssue == null)
+                next?.title ?: "眼下没有要办的事" else "请打开应用查看恢复说明")
             views.setOnClickPendingIntent(R.id.next_root, Reminders.open(c, next?.reminderKey.orEmpty()))
             manager.updateAppWidget(ids, views)
         }

@@ -10,6 +10,7 @@ data class RawMessage(
     val sender: String?,
     val text: String,
     val timestampMs: Long?,
+    val imageUri: String? = null,
 )
 
 data class RawNotification(
@@ -41,6 +42,20 @@ object NotificationParser {
     const val MAX_TEXT_CHARS = 4000
     private val unreadCount = Regex("""^\[\d+\s*条(?:新)?消息\]\s*|\s*\(\d+\s*条(?:新)?消息\)$""")
 
+    /** A notification-wide image cannot be assigned after older/hidden siblings were filtered. */
+    internal fun canUseBigPicture(raw: RawNotification, accepted: List<CapturedMessage>): Boolean {
+        if (accepted.size != 1 || raw.isGroupSummary) return false
+        if (raw.messages.isNotEmpty()) return raw.messages.size == 1
+        val visible = when {
+            raw.textLines.any { it.isNotBlank() } -> raw.textLines
+            !raw.bigText.isNullOrBlank() -> raw.bigText.lineSequence().toList()
+            else -> listOf(raw.text.orEmpty())
+        }.filter { it.isNotBlank() }
+        return visible.size == 1 && !unreadCount.containsMatchIn(
+            raw.conversationTitle?.takeIf { it.isNotBlank() } ?: raw.title.orEmpty()
+        )
+    }
+
     fun appForPackage(packageName: String, extraPackages: List<String>): String? =
         when (packageName) {
             WECHAT_PACKAGE -> "wechat"
@@ -57,6 +72,7 @@ object NotificationParser {
         extraPackages: List<String> = emptyList(),
         nowMs: Long = System.currentTimeMillis(),
         enabledSinceMs: Long = 0,
+        allowStableSourceIds: Boolean = true,
     ): ParseResult {
         if (raw.postTime < enabledSinceMs) {
             return ParseResult(emptyList(), false, "before_capture_enabled")
@@ -89,7 +105,7 @@ object NotificationParser {
             return ParseResult(emptyList(), false, "group_summary")
         }
 
-        val structured = raw.messages.filter { it.text.isNotBlank() }
+        val structured = raw.messages.filter { it.text.isNotBlank() || it.imageUri != null }
         val current = structured.ifEmpty {
             val lines = when {
                 raw.textLines.any { it.isNotBlank() } -> raw.textLines
@@ -121,7 +137,7 @@ object NotificationParser {
             val timestamp = candidate.timestampMs?.takeIf { it > 0 }
             if (timestamp != null && timestamp < enabledSinceMs) continue
             val sender = candidate.sender?.trim()?.takeIf { it.isNotEmpty() }
-            val text = ChatText.normalize(candidate.text)
+            val text = ChatText.normalize(candidate.text).ifBlank { if (candidate.imageUri != null) "[图片]" else "" }
             if (ChatText.isHiddenDetail(text)) {
                 hidden = true
                 continue
@@ -133,7 +149,8 @@ object NotificationParser {
                 ?: raw.postTime.takeIf { it > 0 }
                 ?: raw.whenTime.takeIf { it > 0 }
             val timestampMs = candidateTs ?: nowMs
-            val fingerprint = listOf(raw.packageName, raw.key, source.title, timestampMs, sender, text)
+            val fingerprint = (listOf(raw.packageName, raw.key, source.title, timestampMs, sender, text) +
+                listOfNotNull(candidate.imageUri))
                 .joinToString("\u0000")
             val ordinal = occurrences.getOrDefault(fingerprint, 0)
             occurrences[fingerprint] = ordinal + 1
@@ -156,6 +173,10 @@ object NotificationParser {
                 possiblyTruncated = truncated,
                 contentHash = hash,
                 packageName = raw.packageName,
+                // Local temporary whitelist entries never identify a server profile source.
+                // Remote entries are selected from the user's synced/created whitelist and
+                // the canonical title is uploaded, so the server resolves the same source.
+                stableSourceId = source.id.takeIf { allowStableSourceIds && it.startsWith("sr_") },
             )
         }
         if (messages.isEmpty() && hidden) {

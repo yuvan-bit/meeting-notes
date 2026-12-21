@@ -32,8 +32,8 @@ def report_health(
         db.execute(
             "INSERT INTO device_health(device_id, last_seen_at, notification_access, "
             "accessibility_enabled, battery_optimized, tailscale_connected, "
-            "pending_uploads, last_capture_at, note) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "pending_uploads, last_capture_at, note, user_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(device_id) DO UPDATE SET last_seen_at=excluded.last_seen_at, "
             "notification_access=excluded.notification_access, "
             "accessibility_enabled=excluded.accessibility_enabled, "
@@ -52,6 +52,7 @@ def report_health(
                 payload.pending_uploads,
                 last_capture,
                 payload.note,
+                device["user_id"],
             ),
         )
     return {"ok": True, "server_time": now}
@@ -85,7 +86,8 @@ def list_health(
         "FROM devices d "
         "LEFT JOIN device_settings s ON s.device_id=d.id "
         "LEFT JOIN device_health h ON h.device_id=d.id "
-        "WHERE d.revoked=0 ORDER BY d.role DESC, d.created_at"
+        "WHERE d.revoked=0 AND d.user_id=? ORDER BY d.role DESC, d.created_at",
+        (device["user_id"],),
     ).fetchall()
     items = []
     for row in rows:

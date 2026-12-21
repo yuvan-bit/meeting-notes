@@ -268,7 +268,7 @@ def cmd_unpair(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m app.cloud_agent",
-        description="会议记录 PC 云代理：空闲时领取录音、转写并回传笔记",
+        description="聆序 PC 云代理：空闲时领取录音、转写并回传笔记",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

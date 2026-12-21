@@ -135,4 +135,27 @@ class TodoGroupingTest {
         val sections = TodoGrouping.group(listOf(item), justAfterMidnight, zone)
         assertEquals(TodoGroup.TODAY, sections.single().group)
     }
+
+    @Test
+    fun `source date stays today until its own midnight on every viewing device`() {
+        val item = todo("source-date", dueDate = "2026-03-08").copy(dueTimezone = "America/New_York")
+        listOf("Asia/Shanghai", "America/Los_Angeles", "UTC").forEach { viewingZone ->
+            val view = ZoneId.of(viewingZone)
+            val before = java.time.Instant.parse("2026-03-09T03:59:59Z").atZone(view)
+            val ended = before.plusSeconds(1)
+            assertEquals(TodoGroup.TODAY, TodoGrouping.group(listOf(item), before, view).single().group)
+            assertEquals(TodoGroup.OVERDUE, TodoGrouping.group(listOf(item), ended, view).single().group)
+        }
+    }
+
+    @Test
+    fun `source calendar start keeps ordering stable across viewing zones`() {
+        val shanghai = todo("shanghai", dueDate = "2026-11-10").copy(dueTimezone = "Asia/Shanghai")
+        val newYork = todo("new-york", dueDate = "2026-11-10").copy(dueTimezone = "America/New_York")
+        listOf("Asia/Shanghai", "America/Los_Angeles", "UTC").forEach { viewingZone ->
+            val view = ZoneId.of(viewingZone)
+            val at = java.time.Instant.parse("2026-11-10T15:00:00Z").atZone(view)
+            assertEquals(listOf("shanghai", "new-york"), TodoGrouping.group(listOf(newYork, shanghai), at, view).single().items.map { it.id })
+        }
+    }
 }
