@@ -5,7 +5,7 @@ import java.net.URI
 /** Resolves the transport address without changing the address used for local ownership. */
 object ServerEndpoint {
     private const val LEGACY_HOST = "meeting-server.taile31a22.ts.net"
-    private const val PUBLIC_ENDPOINT = "https://8.148.8.55/meeting"
+    private const val PUBLIC_ENDPOINT = "https://lingxuapp.asia/meeting"
 
     fun resolve(storedUrl: String, configuredUrl: String): String {
         if (configuredUrl != PUBLIC_ENDPOINT) return storedUrl
