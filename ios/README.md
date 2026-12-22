@@ -6,9 +6,20 @@
 
 ## 重要：当前状态
 
-- 本源代码在 Windows 上编写，**尚未在任何 Mac / Xcode 上编译过**，也没有产出 `.ipa`。Windows 没有 Xcode 与 iOS SDK，无法生成 iPhone 安装包。
-- 需要在 macOS + Xcode 15 或更高版本上首次编译；如遇编译报错，把 Xcode 的报错行贴出来即可逐条修。
+- 本源码已在 GitHub Actions 的 `macos-15` 运行器上用 `xcodebuild` 编译通过（iOS 模拟器、Debug、不签名）：[run 51103323126](https://github.com/yuvan-bit/meeting-notes/actions/runs/51103323126)，由 `.github/workflows/ios-simulator-build.yml` 在推送到 `main` 时自动执行。
+- 但**仍未在本地 Mac / 真机上验证**，也**没有产出 `.ipa`**。模拟器编译只证明 Swift 代码能编译链接，不覆盖签名、真机权限、麦克风与相册实际行为。
 - 打包、签名与安装必须在 macOS 上完成（签名由你处理）。
+- 尚未经过 Xcode 真机运行验证；如真机报错，把 Xcode 的报错行贴出来即可逐条修。
+
+## 云端编译校验（GitHub Actions）
+
+`.github/workflows/ios-simulator-build.yml` 在推送到 `main`（且改动涉及 `ios/**`）或手动触发时运行：
+
+- 运行器：`macos-15`，执行 `xcodebuild -project ios/LingXu.xcodeproj -scheme LingXu -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`
+- 只编译，不归档、不导出 `.ipa`、不签名。
+- 编译失败时，工作流会用仓库自带的 `GITHUB_TOKEN` 自动创建（或追加评论到）标题为 `iOS 模拟器编译失败（main）` 的 Issue，内容包含提交号、运行链接和去重后的 `error:` 行，便于直接定位；编译恢复通过后自动评论并关闭该 Issue。
+- 工作流日志本身需要仓库管理员权限才能下载，外部只能看到运行结论（成功/失败）和上述 Issue。
+- 公开仓库的 Actions 免费；若改成私有仓库，macOS 运行分钟按 10 倍计入免费额度（2000 分钟/月）。单次构建实际耗时约 1 分半。
 
 ## 已实现（首个可运行版本）
 
