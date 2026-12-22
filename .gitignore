@@ -42,6 +42,11 @@ local.properties
 /deploy/server-audit.md
 /deploy/deploy-report.md
 
+# Xcode user data and local iOS build outputs
+xcuserdata/
+*.xcuserstate
+/ios/build/
+
 # Promo video workspace (large local media, not part of the app)
 /promo/
 
