@@ -39,6 +39,10 @@ class SettingsStore internal constructor(
         UiStyle.fromStored(prefs.getString(KEY_UI_STYLE, null)),
     )
     val uiStyleState: StateFlow<UiStyle> = mutableUiStyleState.asStateFlow()
+    private val mutableAccountProfileRevision = MutableStateFlow(0)
+
+    /** Bumped whenever the cached account profile changes so the Today cover can refresh its avatar. */
+    val accountProfileRevision: StateFlow<Int> = mutableAccountProfileRevision.asStateFlow()
 
     val localDataOwnerScope: String
         get() = prefs.getString(KEY_LOCAL_DATA_OWNER_SCOPE, "").orEmpty()
@@ -264,6 +268,7 @@ class SettingsStore internal constructor(
         val value = profile.copy(userId = profile.userId ?: deviceUserId)
         check(prefs.edit().putString(KEY_ACCOUNT_PROFILE, Json.encodeToString(value))
             .putString(KEY_ACCOUNT_PROFILE_SCOPE, localDataOwnerScope).commit()) { "个人资料尚未缓存在本机" }
+        mutableAccountProfileRevision.value += 1
     }
 
     fun cachedAccountProfile(): AccountProfile? {
@@ -296,6 +301,7 @@ class SettingsStore internal constructor(
             .remove(KEY_BRIEFING_NOTIFIED)
             .apply()
         mutableAuthenticationState.value = false
+        mutableAccountProfileRevision.value += 1
     }
 
     companion object {

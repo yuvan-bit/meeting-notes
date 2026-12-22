@@ -1,6 +1,7 @@
 package com.meetingnotes.app.course
 
 import com.meetingnotes.app.ui.theme.AdaptiveShape
+import com.meetingnotes.app.ui.rememberDialogWindowInsets
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -137,12 +138,13 @@ internal fun SemesterCloudDialog(
         onDismissRequest = { if (!busy) onClose() },
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !busy, dismissOnClickOutside = !busy),
     ) {
+        val windowInsets = rememberDialogWindowInsets()
         Surface(
             modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(0.94f).fillMaxHeight(0.92f),
             shape = AdaptiveShape(RoundedCornerShape(24.dp)),
             color = MaterialTheme.colorScheme.surface,
         ) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.fillMaxSize().padding(windowInsets.asPaddingValues()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("跨设备课表", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                     TextButton(enabled = !busy, onClick = onClose) { Text("关闭") }

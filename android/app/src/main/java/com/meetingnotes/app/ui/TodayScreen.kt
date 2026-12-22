@@ -3,6 +3,7 @@ package com.meetingnotes.app.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,6 +57,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -67,6 +69,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.meetingnotes.app.MeetingApp
+import com.meetingnotes.app.data.AccountAvatarCache
+import com.meetingnotes.app.data.AccountProfileTransport
 import com.meetingnotes.app.data.DailyBriefing
 import com.meetingnotes.app.data.TodoItem
 import com.meetingnotes.app.data.formatBriefingDateLabel
@@ -75,8 +79,10 @@ import com.meetingnotes.app.personal.DailyReadings
 import com.meetingnotes.app.personal.ReminderPlan
 import com.meetingnotes.app.ui.cutaway.CutawayTodayContent
 import com.meetingnotes.app.ui.theme.LocalCutawayUi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -91,6 +97,7 @@ internal data class TodaySnapshot(
     val nextTodo: TodoItem?,
     val nickname: String,
     val mainPhone: Boolean,
+    val avatar: ByteArray? = null,
 ) {
     val dateLabel: String get() = day.format(DateTimeFormatter.ofPattern("M月d日", Locale.CHINA))
     val weekday: String get() = day.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.CHINA)
@@ -124,7 +131,28 @@ fun TodayScreen(
     val nextTodo = remember(todoState.items, mainPhone) {
         if (mainPhone) ReminderPlan.next(todoState.items) else null
     }
-    val profile = remember(owner) { settings.cachedAccountProfile() }
+    val profileRevision by settings.accountProfileRevision.collectAsState()
+    val profile = remember(owner, profileRevision) { settings.cachedAccountProfile() }
+    var avatar by remember(owner) { mutableStateOf<ByteArray?>(null) }
+    LaunchedEffect(owner, profile?.avatarAssetId) {
+        val assetId = profile?.avatarAssetId
+        avatar = null
+        if (owner.isNotBlank() && AccountAvatarCache.isValidAssetId(assetId)) {
+            val id = assetId.orEmpty()
+            val cacheDir = context.cacheDir
+            val cached = withContext(Dispatchers.IO) { AccountAvatarCache.readCached(cacheDir, owner, id) }
+            avatar = cached
+            if (cached == null && settings.token.isNotBlank() && settings.serverUrl.isNotBlank()) {
+                val fetched = runCatching { AccountProfileTransport(settings).image(id) }.getOrNull()
+                if (fetched != null) {
+                    avatar = fetched
+                    withContext(Dispatchers.IO) {
+                        AccountAvatarCache.writeCached(cacheDir, owner, id, fetched)
+                    }
+                }
+            }
+        }
+    }
     LaunchedEffect(owner) {
         if (owner.isBlank() || !settings.isPaired) return@LaunchedEffect
         val remote = runCatching { container.api.latestBriefing() }.getOrNull() ?: return@LaunchedEffect
@@ -139,6 +167,7 @@ fun TodayScreen(
         nextTodo = nextTodo,
         nickname = profile?.nickname?.ifBlank { null } ?: "聆",
         mainPhone = mainPhone,
+        avatar = avatar,
     )
     if (LocalCutawayUi.current) {
         CutawayTodayContent(
@@ -216,13 +245,23 @@ private fun PaperTodayContent(
                         .semantics { contentDescription = "我的账号与设置" },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        snapshot.initial,
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 19.sp,
-                        color = colors.primary,
-                    )
+                    val avatarImage = rememberAvatarImage(snapshot.avatar)
+                    if (avatarImage != null) {
+                        Image(
+                            bitmap = avatarImage,
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                        )
+                    } else {
+                        Text(
+                            snapshot.initial,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 19.sp,
+                            color = colors.primary,
+                        )
+                    }
                 }
             }
         }

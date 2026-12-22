@@ -1,6 +1,7 @@
 package com.meetingnotes.app.course
 
 import com.meetingnotes.app.ui.theme.AdaptiveShape
+import com.meetingnotes.app.ui.rememberDialogWindowInsets
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
@@ -463,13 +464,14 @@ internal fun AcademicPortalDialog(onClose: () -> Unit, onTable: (String, String)
     }
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val windowInsets = rememberDialogWindowInsets()
         Surface(
             modifier = Modifier.widthIn(max = 1100.dp).fillMaxWidth(0.98f).fillMaxHeight(0.96f),
             shape = AdaptiveShape(RoundedCornerShape(24.dp)),
             color = MaterialTheme.colorScheme.background,
         ) {
             Column(
-                Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 16.dp, vertical = 8.dp),
+                Modifier.fillMaxSize().padding(windowInsets.asPaddingValues()).padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

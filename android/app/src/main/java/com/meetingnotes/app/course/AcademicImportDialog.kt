@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.meetingnotes.app.BuildConfig
+import com.meetingnotes.app.ui.rememberDialogWindowInsets
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -215,12 +216,13 @@ internal fun AcademicImportDialog(
         onDismissRequest = { if (!selecting && !busy) choosingSource = true else onClose() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
+        val windowInsets = rememberDialogWindowInsets()
         Surface(
             modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(0.96f).fillMaxHeight(0.96f),
             shape = AdaptiveShape(RoundedCornerShape(24.dp)),
             color = colors.background,
         ) {
-            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+            Column(Modifier.fillMaxSize().padding(windowInsets.asPaddingValues())) {
                 Row(
                     Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,

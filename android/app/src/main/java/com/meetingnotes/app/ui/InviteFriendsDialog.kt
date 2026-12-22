@@ -188,11 +188,12 @@ fun InviteFriendsDialog(api: ApiClient, onClose: () -> Unit) {
             dismissOnClickOutside = false,
         ),
     ) {
+        val windowInsets = rememberDialogWindowInsets()
         Surface(
-            modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+            modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background,
         ) {
-            Column(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().padding(windowInsets.asPaddingValues())) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,

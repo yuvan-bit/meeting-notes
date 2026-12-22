@@ -1,6 +1,7 @@
 package com.meetingnotes.app.course
 
 import com.meetingnotes.app.ui.theme.AdaptiveShape
+import com.meetingnotes.app.ui.rememberDialogWindowInsets
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -66,13 +67,14 @@ internal fun AcademicPortalChooserDialog(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
+        val windowInsets = rememberDialogWindowInsets()
         Surface(
             modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth(0.94f).fillMaxHeight(0.9f),
             shape = AdaptiveShape(RoundedCornerShape(24.dp)),
             color = colors.background,
         ) {
             Column(
-                Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
+                Modifier.fillMaxWidth().padding(windowInsets.asPaddingValues())
                     .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {

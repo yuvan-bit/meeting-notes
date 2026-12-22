@@ -2,6 +2,7 @@ package com.meetingnotes.app.ui
 
 import com.meetingnotes.app.ui.theme.AdaptiveShape
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.meetingnotes.app.MeetingApp
+import com.meetingnotes.app.data.AccountAvatarCache
 import com.meetingnotes.app.data.AccountProfile
 import com.meetingnotes.app.data.AccountProfileOptions
 import com.meetingnotes.app.data.AccountProfileTransport
@@ -68,9 +70,7 @@ fun AccountProfileScreen(
     val transport = remember(settings) { AccountProfileTransport(settings) }
     val scope = rememberCoroutineScope()
     val avatarDraftFile = remember(settings.localDataOwnerScope) {
-        val ownerDigest = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(settings.localDataOwnerScope.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
-        File(context.cacheDir, "account_avatar_draft_$ownerDigest.img")
+        AccountAvatarCache.draftFile(context.cacheDir, settings.localDataOwnerScope)
     }
     var profile by remember { mutableStateOf(settings.cachedAccountProfile()) }
     var busy by remember { mutableStateOf(false) }
@@ -89,6 +89,8 @@ fun AccountProfileScreen(
     var showInvites by remember { mutableStateOf(false) }
     var pendingAvatarPath by rememberSaveable { mutableStateOf("") }
     var pendingAvatarPreview by remember { mutableStateOf<ByteArray?>(null) }
+    var cropBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var cropError by remember { mutableStateOf<String?>(null) }
     var removeAvatar by rememberSaveable { mutableStateOf(false) }
     var avatar by remember { mutableStateOf<ByteArray?>(null) }
     var reload by remember { mutableIntStateOf(0) }
@@ -124,17 +126,16 @@ fun AccountProfileScreen(
     LaunchedEffect(profile?.avatarAssetId) {
         val id = profile?.avatarAssetId
         avatar = null
-        if (!id.isNullOrBlank() && id.matches(Regex("[A-Za-z0-9_-]{1,100}"))) {
-            val ownerDigest = java.security.MessageDigest.getInstance("SHA-256")
-                .digest(settings.localDataOwnerScope.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
-            val cached = File(context.cacheDir, "avatar_${ownerDigest}_$id.jpg")
+        if (AccountAvatarCache.isValidAssetId(id)) {
+            val assetId = id.orEmpty()
+            val ownerScope = settings.localDataOwnerScope
             avatar = withContext(Dispatchers.IO) {
-                runCatching { cached.takeIf { it.isFile && it.length() <= AccountProfileTransport.MAX_IMAGE_BYTES }?.readBytes() }.getOrNull()
+                AccountAvatarCache.readCached(context.cacheDir, ownerScope, assetId)
             }
             try {
-                val bytes = transport.image(id)
+                val bytes = transport.image(assetId)
                 avatar = bytes
-                withContext(Dispatchers.IO) { cached.writeBytes(bytes) }
+                withContext(Dispatchers.IO) { AccountAvatarCache.writeCached(context.cacheDir, ownerScope, assetId, bytes) }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* An offline avatar keeps the last validated local image. */ }
         }
@@ -161,10 +162,9 @@ fun AccountProfileScreen(
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                 require(bounds.outWidth > 0 && bounds.outHeight > 0 && bounds.outWidth.toLong() * bounds.outHeight <= 20_000_000) { "图片无法读取或像素过大，请换一张图片" }
-                withContext(Dispatchers.IO) { avatarDraftFile.writeBytes(bytes) }
-                pendingAvatarPreview = bytes
-                pendingAvatarPath = avatarDraftFile.absolutePath
-                removeAvatar = false
+                val prepared = withContext(Dispatchers.IO) { AvatarImageProcessing.loadForCrop(bytes) }
+                cropError = null
+                cropBitmap = prepared
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { error = failure.message ?: "图片读取失败，原头像已保留" }
             finally { busy = false }
@@ -180,6 +180,8 @@ fun AccountProfileScreen(
         originalGrade = grade
         pendingAvatarPath = ""
         pendingAvatarPreview = null
+        cropBitmap = null
+        cropError = null
         removeAvatar = false
         error = null
         editing = true
@@ -199,6 +201,8 @@ fun AccountProfileScreen(
         if (pendingAvatarPath == avatarDraftFile.absolutePath) runCatching { avatarDraftFile.delete() }
         pendingAvatarPath = ""
         pendingAvatarPreview = null
+        cropBitmap = null
+        cropError = null
         removeAvatar = false
         showGrades = false
     }
@@ -208,6 +212,32 @@ fun AccountProfileScreen(
         pendingAvatarPath = ""
         pendingAvatarPreview = null
         removeAvatar = !profile?.avatarAssetId.isNullOrBlank()
+    }
+
+    fun confirmCrop(rect: AvatarCropRect) {
+        val source = cropBitmap ?: return
+        if (busy) return
+        busy = true
+        cropError = null
+        scope.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) { AvatarImageProcessing.encodeCroppedAvatar(source, rect) }
+                require(bytes.isNotEmpty() && bytes.size <= AccountProfileTransport.MAX_IMAGE_BYTES) {
+                    "裁切后的头像过大，请重新选择图片"
+                }
+                withContext(Dispatchers.IO) {
+                    avatarDraftFile.parentFile?.mkdirs()
+                    avatarDraftFile.writeBytes(bytes)
+                }
+                pendingAvatarPreview = bytes
+                pendingAvatarPath = avatarDraftFile.absolutePath
+                removeAvatar = false
+                cropError = null
+                cropBitmap = null
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { cropError = failure.message ?: "头像裁切失败，请重试" }
+            finally { busy = false }
+        }
     }
 
     fun save() {
@@ -226,7 +256,13 @@ fun AccountProfileScreen(
                             file.length() in 1..AccountProfileTransport.MAX_IMAGE_BYTES) { "待上传照片不可用，请重新选择" }
                         file.readBytes()
                     }
-                    accept(transport.uploadAvatar(bytes))
+                    val uploaded = transport.uploadAvatar(bytes)
+                    uploaded.avatarAssetId?.takeIf(AccountAvatarCache::isValidAssetId)?.let { assetId ->
+                        withContext(Dispatchers.IO) {
+                            AccountAvatarCache.writeCached(context.cacheDir, settings.localDataOwnerScope, assetId, bytes)
+                        }
+                    }
+                    accept(uploaded)
                     runCatching { avatarDraftFile.delete() }
                     pendingAvatarPath = ""
                     pendingAvatarPreview = null
@@ -340,7 +376,16 @@ fun AccountProfileScreen(
     }
     if (editing) {
         Dialog(
-            onDismissRequest = { requestLeaveEdit() },
+            onDismissRequest = {
+                if (cropBitmap != null) {
+                    if (!busy) {
+                        cropBitmap = null
+                        cropError = null
+                    }
+                } else {
+                    requestLeaveEdit()
+                }
+            },
             properties = DialogProperties(
                 usePlatformDefaultWidth = false,
                 decorFitsSystemWindows = false,
@@ -348,11 +393,27 @@ fun AccountProfileScreen(
                 dismissOnClickOutside = false,
             ),
         ) {
+            val windowInsets = rememberDialogWindowInsets()
             Surface(
-                modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+                modifier = Modifier.fillMaxSize(),
                 color = MaterialTheme.colorScheme.background,
             ) {
-                Column(Modifier.fillMaxSize().imePadding()) {
+                if (cropBitmap != null) {
+                    Box(Modifier.fillMaxSize().padding(windowInsets.asPaddingValues())) {
+                        AvatarCropPanel(
+                            bitmap = cropBitmap!!,
+                            busy = busy,
+                            error = cropError,
+                            onCancel = {
+                                if (!busy) {
+                                    cropBitmap = null
+                                    cropError = null
+                                }
+                            },
+                            onConfirm = ::confirmCrop,
+                        )
+                    }
+                } else Column(Modifier.fillMaxSize().padding(windowInsets.asPaddingValues())) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 6.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -398,7 +459,7 @@ fun AccountProfileScreen(
                                     TextButton(onClick = ::removeDraftPhoto, enabled = !busy) { Text("移除照片") }
                                 }
                                 Text(
-                                    "支持 JPEG、PNG、WebP，最多 8 MiB。保存后头像会上传至你的账号；失败时可以重试。",
+                                    "支持 JPEG、PNG、WebP，最多 8 MiB；选好后可拖动、缩放自由裁切。保存后头像会上传至你的账号并显示在今日页右上角。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

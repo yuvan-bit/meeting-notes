@@ -1,6 +1,7 @@
 package com.meetingnotes.app.ui.cutaway
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -48,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.meetingnotes.app.data.formatBriefingDateLabel
 import com.meetingnotes.app.ui.TodaySnapshot
+import com.meetingnotes.app.ui.rememberAvatarImage
 
 /** The alternate "cutaway" cover: an editorial front page with the quote as a dark plate. */
 @Composable
@@ -86,17 +89,27 @@ internal fun CutawayTodayContent(
                         .semantics { contentDescription = "我的账号与设置" },
                     contentAlignment = Alignment.Center,
                 ) {
+                    val avatarImage = rememberAvatarImage(snapshot.avatar)
                     Box(
                         Modifier.size(36.dp).background(ink),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            snapshot.initial,
-                            color = MaterialTheme.colorScheme.background,
-                            fontFamily = FontFamily.Serif,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
-                        )
+                        if (avatarImage != null) {
+                            Image(
+                                bitmap = avatarImage,
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop,
+                            )
+                        } else {
+                            Text(
+                                snapshot.initial,
+                                color = MaterialTheme.colorScheme.background,
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                            )
+                        }
                     }
                 }
             }
