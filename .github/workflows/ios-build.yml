@@ -1,0 +1,214 @@
+name: iOS Build
+
+# Two unsigned jobs for the iPhone-only SwiftUI app:
+#   simulator-build  - compile check for the iOS Simulator, no signing.
+#   unsigned-ipa     - archive for device without signing, package an unsigned
+#                      .ipa and publish it to a rolling pre-release so anyone
+#                      can download it (Sideloadly / AltStore re-sign it with
+#                      an Apple ID). No certificates are used anywhere here.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-build.yml"
+      - ".github/scripts/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  XCODE_PROJECT: ios/LingXu.xcodeproj
+  XCODE_SCHEME: LingXu
+  UNSIGNED_RELEASE_TAG: ios-unsigned
+
+jobs:
+  simulator-build:
+    name: xcodebuild (iOS Simulator, unsigned)
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode and project scheme
+        run: |
+          xcodebuild -version
+          swift --version
+          xcodebuild -list -project "$XCODE_PROJECT"
+
+      - name: Build for iOS Simulator
+        id: build
+        run: |
+          set -o pipefail
+          LOG="$RUNNER_TEMP/xcodebuild.log"
+          xcodebuild \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath ios/build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee "$LOG"
+
+      - name: Write build summary
+        if: always()
+        run: |
+          LOG="$RUNNER_TEMP/xcodebuild.log"
+          {
+            echo "### iOS Simulator build"
+            echo ""
+            echo "- Xcode: \`$(xcodebuild -version | head -1)\`"
+            echo "- Result: ${{ steps.build.outcome }}"
+            echo ""
+            if [ -f "$LOG" ]; then
+              echo "```text"
+              grep -E "(: error:|: fatal error:|BUILD (SUCCEEDED|FAILED)|\\*\\* BUILD)" "$LOG" | sort -u | head -40 || true
+              echo "```"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Public, anonymous-readable channel for compile errors: the job log
+      # itself needs admin rights to download, but issue bodies are public.
+      - name: Report compile errors in an issue
+        if: failure() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOG: ${{ runner.temp }}/xcodebuild.log
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT: ${{ github.sha }}
+          ISSUE_TITLE: iOS 模拟器编译失败（main）
+          HEADER: iOS 模拟器编译失败（不签名）。
+        run: python3 .github/scripts/report-ios-failure.py
+
+      - name: Close open failure issue after a green build
+        if: success() && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          NUM=$(gh issue list --state open --limit 5 --search "iOS 模拟器编译失败 in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$NUM" ]; then
+            gh issue comment "$NUM" --body "iOS 模拟器编译已通过：${RUN_URL}"
+            gh issue close "$NUM"
+          fi
+
+  unsigned-ipa:
+    name: Archive unsigned .ipa (iOS device, no signing)
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: |
+          xcodebuild -version
+
+      - name: Archive for iOS device without signing
+        id: archive
+        run: |
+          set -o pipefail
+          LOG="$RUNNER_TEMP/ios-device.log"
+          xcodebuild archive \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/LingXu.xcarchive" \
+            -derivedDataPath ios/build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            2>&1 | tee "$LOG"
+
+      - name: Package unsigned .ipa
+        id: package
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/ios-device.log"
+          exec > >(tee -a "$LOG") 2>&1
+          APP="$RUNNER_TEMP/LingXu.xcarchive/Products/Applications/LingXu.app"
+          OUT="$RUNNER_TEMP/ipa"
+          test -d "$APP"
+          test -f "$APP/LingXu"
+          test -f "$APP/Info.plist"
+          rm -rf "$OUT"
+          mkdir -p "$OUT/Payload"
+          cp -R "$APP" "$OUT/Payload/"
+          cd "$OUT"
+          zip -qry -X LingXu-unsigned.ipa Payload
+          ls -lh LingXu-unsigned.ipa
+          shasum -a 256 LingXu-unsigned.ipa | tee LingXu-unsigned.ipa.sha256
+          lipo -info "$APP/LingXu" || true
+          plutil -p "$APP/Info.plist" | grep -E "CFBundleIdentifier|CFBundleShortVersionString|CFBundleVersion|MinimumOSVersion|UIDeviceFamily" || true
+
+      - name: Upload .ipa as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LingXu-unsigned-ipa
+          path: |
+            ${{ runner.temp }}/ipa/LingXu-unsigned.ipa
+            ${{ runner.temp }}/ipa/LingXu-unsigned.ipa.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish rolling GitHub Release
+        id: release
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ASSET_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ env.UNSIGNED_RELEASE_TAG }}/LingXu-unsigned.ipa
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/ios-device.log"
+          exec > >(tee -a "$LOG") 2>&1
+          SHA=$(awk '{print $1}' "$RUNNER_TEMP/ipa/LingXu-unsigned.ipa.sha256")
+          NOTES=$(cat <<EOF
+          未签名 iPhone 安装包，需用 Sideloadly / AltStore 等工具以 Apple ID 自签后安装；免费开发者账号签名的应用约 7 天后过期，过期后重新签名即可。
+
+          - 固定下载地址：$ASSET_URL
+          - 构建提交：\`$GITHUB_SHA\`
+          - 工作流运行：$RUN_URL
+          - SHA-256：\`$SHA\`
+          EOF
+          )
+          if gh release view "$UNSIGNED_RELEASE_TAG" >/dev/null 2>&1; then
+            gh release edit "$UNSIGNED_RELEASE_TAG" --title "iOS 未签名安装包（最新）" --notes "$NOTES" --prerelease
+          else
+            gh release create "$UNSIGNED_RELEASE_TAG" --target "$GITHUB_SHA" --title "iOS 未签名安装包（最新）" --notes "$NOTES" --prerelease
+          fi
+          gh release upload "$UNSIGNED_RELEASE_TAG" \
+            "$RUNNER_TEMP/ipa/LingXu-unsigned.ipa" \
+            "$RUNNER_TEMP/ipa/LingXu-unsigned.ipa.sha256" \
+            --clobber
+          {
+            echo "### Unsigned .ipa"
+            echo ""
+            echo "- 下载：$ASSET_URL"
+            echo "- SHA-256：\`$SHA\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report build errors in an issue
+        if: failure() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOG: ${{ runner.temp }}/ios-device.log
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT: ${{ github.sha }}
+          ISSUE_TITLE: iOS 未签名包构建失败（main）
+          HEADER: iOS 未签名 .ipa 构建失败。
+        run: python3 .github/scripts/report-ios-failure.py

@@ -6,20 +6,19 @@
 
 ## 重要：当前状态
 
-- 本源码已在 GitHub Actions 的 `macos-15` 运行器上用 `xcodebuild` 编译通过（iOS 模拟器、Debug、不签名）：[run 51103323126](https://github.com/yuvan-bit/meeting-notes/actions/runs/51103323126)，由 `.github/workflows/ios-simulator-build.yml` 在推送到 `main` 时自动执行。
-- 但**仍未在本地 Mac / 真机上验证**，也**没有产出 `.ipa`**。模拟器编译只证明 Swift 代码能编译链接，不覆盖签名、真机权限、麦克风与相册实际行为。
-- 打包、签名与安装必须在 macOS 上完成（签名由你处理）。
-- 尚未经过 Xcode 真机运行验证；如真机报错，把 Xcode 的报错行贴出来即可逐条修。
+- 本源码已在 GitHub Actions 的 `macos-15` 运行器上用 `xcodebuild` 验证：`.github/workflows/ios-build.yml` 在推送到 `main` 时自动编译 iOS 模拟器目标，并归档产出**未签名 `.ipa`**发布到滚动预发布 Release。
+- **未签名 `.ipa` 下载地址**：<https://github.com/yuvan-bit/meeting-notes/releases/download/ios-unsigned/LingXu-unsigned.ipa>（随每次 `main` 构建覆盖更新，需用 Sideloadly / AltStore 以 Apple ID 自签后安装；免费账号签名约 7 天过期）。
+- 仍**未在真机上运行验证**：签名、描述文件、Keychain、麦克风与相册权限等真机行为都未测试，遇到问题把 Xcode 或 Sideloadly 的报错贴出来即可逐条修。
 
-## 云端编译校验（GitHub Actions）
+## 云端构建（GitHub Actions）
 
-`.github/workflows/ios-simulator-build.yml` 在推送到 `main`（且改动涉及 `ios/**`）或手动触发时运行：
+`.github/workflows/ios-build.yml` 在推送到 `main`（改动涉及 `ios/**`、工作流或 `.github/scripts/**`）或手动触发时运行两个作业，均不签名、不需要任何证书：
 
-- 运行器：`macos-15`，执行 `xcodebuild -project ios/LingXu.xcodeproj -scheme LingXu -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`
-- 只编译，不归档、不导出 `.ipa`、不签名。
-- 编译失败时，工作流会用仓库自带的 `GITHUB_TOKEN` 自动创建（或追加评论到）标题为 `iOS 模拟器编译失败（main）` 的 Issue，内容包含提交号、运行链接和去重后的 `error:` 行，便于直接定位；编译恢复通过后自动评论并关闭该 Issue。
-- 工作流日志本身需要仓库管理员权限才能下载，外部只能看到运行结论（成功/失败）和上述 Issue。
-- 公开仓库的 Actions 免费；若改成私有仓库，macOS 运行分钟按 10 倍计入免费额度（2000 分钟/月）。单次构建实际耗时约 1 分半。
+- `simulator-build`：`macos-15` 上 `xcodebuild -project ios/LingXu.xcodeproj -scheme LingXu -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`，只做编译校验。
+- `unsigned-ipa`：`xcodebuild archive -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO` 归档，取 `Products/Applications/LingXu.app` 打成 `Payload/` 结构 zip 即 `LingXu-unsigned.ipa`，上传为 workflow artifact，并覆盖上传到 tag 为 `ios-unsigned` 的预发布 Release（含 `.sha256`）。
+- 任一作业失败时，会用 `GITHUB_TOKEN` 调用 `.github/scripts/report-ios-failure.py` 自动创建或评论 Issue（`iOS 模拟器编译失败（main）` / `iOS 未签名包构建失败（main）`），内含提交号、运行链接与去重后的 `error:` 行；模拟器作业恢复通过后会自动关闭对应 Issue。
+- 工作流日志下载需要仓库管理员权限；匿名可读的是运行结论、Issue 与 Release 资源。
+- 公开仓库 Actions 免费；若改成私有仓库，macOS 运行分钟按 10 倍计入免费额度（2000 分钟/月）。单次两个作业合计约 2~4 分钟。
 
 ## 已实现（首个可运行版本）
 
